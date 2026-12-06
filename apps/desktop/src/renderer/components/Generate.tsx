@@ -1,10 +1,12 @@
 /** Generate.tsx: pick a Wikipedia page, preview what generation would do, run it, and follow its progress. */
 import { useEffect, useRef, useState } from "react";
-import type { GenerateOptions, GenerationPlan, JobEvent, WikiHit, WorkbenchApi } from "@anneal/workbench/shared";
+import { useJob } from "../job";
+import { JobPanel } from "./JobPanel";
+import type { GenerateOptions, GenerationPlan, WikiHit, WorkbenchApi } from "@anneal/workbench/shared";
 import type { AnnealBridge } from "../../shared/bridge";
 import { plural } from "../format";
 import { messageOf } from "../hooks";
-import { Badge, ErrorBanner } from "../ui";
+import { ErrorBanner } from "../ui";
 
 /** Props of the Generate page: the API, the event channel, navigation, and the search delay. */
 interface Props {
@@ -17,39 +19,7 @@ interface Props {
   searchDelay?: number;
 }
 
-/** Where a job is in its life. "starting" is the moment between clicking Generate and the first event. */
-type JobStatus = "idle" | "starting" | "running" | "done" | "cancelled" | "error";
-/** State of the generation job being followed: its status, id, progress log, and result or error. */
-interface Job {
-  status: JobStatus;
-  jobId: string | null;
-  log: string[];
-  draftId?: string;
-  error?: string;
-}
-/** The state before any job has started. */
-const IDLE: Job = { status: "idle", jobId: null, log: [] };
-/** Display names of the job stages. */
-const STAGE: Record<string, string> = { fetch: "Fetching", build: "Building", llm: "Model", save: "Saving" };
-
-/** Folds one job event into the job state. Pure, so the event handling is easy to read and test. */
-export function applyEvent(job: Job, e: JobEvent): Job {
-  if (job.status !== "starting" && job.status !== "running") return job; // not following a job
-  if (job.jobId && e.jobId !== job.jobId) return job; // belongs to some other job
-  const base: Job = { ...job, jobId: job.jobId ?? e.jobId, status: "running" };
-  switch (e.type) {
-    case "stage":
-      return { ...base, log: [...base.log, `${STAGE[e.stage] ?? e.stage}: ${e.message}`] };
-    case "log":
-      return { ...base, log: [...base.log, e.message] };
-    case "done":
-      return { ...base, status: "done", draftId: e.draftId, log: [...base.log, "Done."] };
-    case "cancelled":
-      return { ...base, status: "cancelled", log: [...base.log, "Cancelled."] };
-    case "error":
-      return { ...base, status: "error", error: e.message };
-  }
-}
+export { applyEvent } from "../job";
 
 /** The "Generate" page. */
 export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay = 300 }: Props) {
@@ -65,8 +35,7 @@ export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay
   const [plan, setPlan] = useState<GenerationPlan | null>(null);
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
-  const [job, setJob] = useState<Job>(IDLE);
-  const running = job.status === "starting" || job.status === "running";
+  const { job, running, start, cancel } = useJob(api, bridge);
 
   // Title suggestions: search a moment after typing stops.
   useEffect(() => {
@@ -91,9 +60,6 @@ export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay
     };
   }, [api, title, searchDelay]);
 
-  // Follow job events pushed from the main process.
-  useEffect(() => bridge.onEvent((e) => setJob((j) => applyEvent(j, e))), [bridge]);
-
   const options = (): GenerateOptions => ({
     title: title.trim(),
     llm,
@@ -116,15 +82,7 @@ export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay
     }
   }
 
-  async function generate() {
-    setJob({ status: "starting", jobId: null, log: [] });
-    try {
-      const { jobId } = await api.startGeneration(options());
-      setJob((j) => (j.jobId ? j : { ...j, jobId })); // events may already have set it
-    } catch (e) {
-      setJob({ status: "error", jobId: null, log: [], error: messageOf(e) });
-    }
-  }
+  const generate = () => start(() => api.startGeneration(options()));
 
   return (
     <>
@@ -181,7 +139,7 @@ export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay
             Generate deck
           </button>
           {running && (
-            <button disabled={!job.jobId} onClick={() => job.jobId && api.cancelJob(job.jobId)}>
+            <button disabled={!job.jobId} onClick={() => void cancel()}>
               Cancel
             </button>
           )}
@@ -191,22 +149,7 @@ export function Generate({ api, bridge, onOpenDraft, onOpenSettings, searchDelay
       {planError && <ErrorBanner message={planError} />}
       {plan && <PlanView plan={plan} />}
 
-      {job.status !== "idle" && (
-        <section aria-label="Progress">
-          <h3>
-            Progress <Badge tone={job.status === "done" ? "good" : job.status === "error" ? "bad" : "info"}>{job.status}</Badge>
-          </h3>
-          <ul className="log">
-            {job.log.map((l, i) => (
-              <li key={i}>{l}</li>
-            ))}
-          </ul>
-          {job.error && (
-            <ErrorBanner message={job.error} action={/ANNEAL_LLM|API key|Settings/i.test(job.error) ? { label: "Open settings", onClick: onOpenSettings } : undefined} />
-          )}
-          {job.status === "done" && job.draftId && <button onClick={() => onOpenDraft(job.draftId!)}>Review the draft</button>}
-        </section>
-      )}
+      <JobPanel job={job} onOpenDraft={onOpenDraft} onOpenSettings={onOpenSettings} />
     </>
   );
 }

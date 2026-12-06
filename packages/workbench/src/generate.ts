@@ -5,12 +5,15 @@
  * add LLM cards (@anneal/llm), and save the result as a draft. Nothing here touches the deck repo.
  * The Generator keeps the last fetched pages in memory so "Plan" followed by "Generate" fetches only once.
  */
-import { CancelledError, enrichDeck, fileCache, type ChatClient, type EnrichReport } from "@anneal/llm";
+import { CancelledError, enrichDeck, inferPrerequisites, type ChatClient, type EnrichReport } from "@anneal/llm";
+import { fileCache } from "@anneal/llm/node";
+import { buildDocumentDeck, IngestError, readDocument, type SourceDocument } from "@anneal/ingest";
+import { basename } from "node:path";
 import { buildDeck, conceptPassage, parsePage, type FetchedPage, type ParsedPage } from "@anneal/wiki";
 import { join } from "node:path";
 import { DraftStore } from "./drafts";
 import { decksFolder, readDeckFiles, repoHasDecksFolder } from "./library";
-import type { ConceptPlan, DraftReports, DraftSummary, GenerateOptions, GenerationPlan, JobEvent } from "./shared";
+import type { ConceptPlan, DocumentOptions, DocumentPreview, DraftReports, DraftSummary, GenerateOptions, GenerationPlan, JobEvent } from "./shared";
 
 /** A job event before the service stamps it with the job id. */
 export type GeneratorEvent = JobEvent extends infer E ? (E extends unknown ? Omit<E, "jobId"> : never) : never;
@@ -30,7 +33,17 @@ export interface GeneratorContext {
   defaults(): Promise<{ maxConcepts: number; cardsPerConcept: number }>;
   /** Clock for the page cache, replaceable in tests. */
   now?(): number;
+  /** Reads a picked document. */
+  readFile?(path: string): Promise<Uint8Array>;
+  /** True for paths the user picked in the file dialog. Documents outside that set are never read. */
+  isApproved?(path: string): boolean;
 }
+
+/** Default number of concepts sent to the model for a document deck (books are long). */
+const DOC_DEFAULT_MAX_CONCEPTS = 40;
+
+/** Maps the license choice to deck metadata: "private" stays on this computer. */
+const licenseFields = (license: string) => (license === "private" ? { license: "all-rights-reserved", localOnly: true } : { license, localOnly: false });
 
 /** How long a fetched page is reused for planning and generating. */
 const PAGE_TTL_MS = 10 * 60 * 1000;
@@ -160,4 +173,110 @@ export class Generator {
     emit({ type: "done", draftId: draft.id });
     return this.ctx.drafts.summarize(draft);
   }
+
+  /** Reads the picked files. Unreadable files are reported, not fatal, unless none can be read. */
+  private async loadDocuments(paths: readonly string[]): Promise<{ docs: SourceDocument[]; errors: { name: string; message: string }[] }> {
+    const docs: SourceDocument[] = [];
+    const errors: { name: string; message: string }[] = [];
+    for (const path of paths) {
+      const name = basename(path);
+      try {
+        if (this.ctx.isApproved && !this.ctx.isApproved(path)) throw new IngestError(`${name}: this file was not chosen with the file picker`);
+        docs.push(await readDocument(name, await (this.ctx.readFile ?? defaultRead)(path)));
+      } catch (e) {
+        errors.push({ name, message: e instanceof IngestError ? e.message : `${name}: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
+    if (docs.length === 0) throw new Error(errors.length ? errors.map((e) => e.message).join("\n") : "Choose at least one document.");
+    return { docs, errors };
+  }
+
+  /** Reads the documents, cuts them into concepts, and (with the model on) sizes the card-writing step. Calls no model. */
+  async previewDocuments(o: DocumentOptions): Promise<DocumentPreview> {
+    if (!o.title.trim()) throw new Error("Give the deck a title.");
+    const { docs, errors } = await this.loadDocuments(o.files);
+    const built = buildDocumentDeck(docs, { title: o.title, ...licenseFields(o.license), prerequisites: o.prerequisites === "sequence" ? "sequence" : "none", ...(o.maxChunkWords ? { maxChunkWords: o.maxChunkWords } : {}) });
+    const d = await this.ctx.defaults();
+    const sized = o.llm
+      ? (
+          await enrichDeck(built.deck, null, {
+            pageTitle: o.title, passagesFor: (id) => built.passages.get(id) ?? null, locatorFor: (id) => built.locators.get(id) ?? o.title,
+            cardsPerConcept: o.cardsPerConcept ?? d.cardsPerConcept, maxConcepts: o.maxConcepts ?? DOC_DEFAULT_MAX_CONCEPTS,
+          })
+        ).report
+      : null;
+    const plan = new Map(sized?.concepts.map((c) => [c.id, c]));
+    return {
+      documents: built.report.documents,
+      errors,
+      concepts: built.deck.concepts.map((c) => ({
+        id: c.id, title: c.title, locator: built.locators.get(c.id) ?? "", words: built.passages.get(c.id)?.split(/\s+/).length ?? 0,
+        tokens: plan.get(c.id)?.estimatedTokens ?? 0, status: plan.get(c.id)?.status ?? (o.llm ? "planned" : "no cards"), ...(plan.get(c.id)?.note ? { note: plan.get(c.id)!.note! } : {}),
+      })),
+      words: built.report.words,
+      warnings: [...built.report.warnings, ...docs.flatMap((x) => x.warnings.map((w) => `${x.name}: ${w}`))],
+      ...(sized ? { llm: { calls: sized.prompts.length, estimatedInputTokens: sized.concepts.reduce((n, c) => n + c.estimatedTokens, 0), ...(sized.prompts[0] ? { firstPrompt: sized.prompts[0] } : {}) } } : {}),
+      draftExists: (await this.ctx.drafts.load(built.deck.meta.id)) !== null,
+    };
+  }
+
+  /**
+   * Builds a draft from the documents: read, cut into concepts, optionally let the model propose prerequisites and
+   * write cards, then save. Reports progress through `emit`.
+   * @throws CancelledError when `signal` aborts; any other error from reading, the model client, or saving
+   */
+  async runDocuments(o: DocumentOptions, emit: (e: GeneratorEvent) => void, signal: AbortSignal): Promise<DraftSummary> {
+    const stop = () => {
+      if (signal.aborted) throw new CancelledError();
+    };
+    if (!o.title.trim()) throw new Error("Give the deck a title.");
+    emit({ type: "stage", stage: "fetch", message: `Loading ${o.files.length} document(s)` });
+    const { docs, errors } = await this.loadDocuments(o.files);
+    for (const e of errors) emit({ type: "log", message: `Skipped: ${e.message}` });
+    stop();
+    const built = buildDocumentDeck(docs, { title: o.title, ...licenseFields(o.license), prerequisites: o.prerequisites === "sequence" ? "sequence" : "none", ...(o.maxChunkWords ? { maxChunkWords: o.maxChunkWords } : {}) });
+    emit({ type: "stage", stage: "build", message: `${built.deck.concepts.length} concepts from ${docs.length} document(s), ${built.report.words} words` });
+
+    let deck = built.deck;
+    const warnings = [...built.report.warnings, ...errors.map((e) => `skipped: ${e.message}`), ...docs.flatMap((x) => x.warnings.map((w) => `${x.name}: ${w}`))];
+    let enrich: EnrichReport | undefined;
+    if (o.llm) {
+      const client = await this.ctx.createClient();
+      if (o.prerequisites === "model") {
+        emit({ type: "stage", stage: "llm", message: "Asking the model how the concepts depend on each other" });
+        try {
+          const { edges, dropped } = await inferPrerequisites(client, deck.concepts.map((c) => ({ id: c.id, title: c.title, summary: built.summaries.get(c.id) ?? "" })), signal);
+          deck = { ...deck, concepts: deck.concepts.map((c) => ({ ...c, prerequisites: edges.get(c.id) ?? [] })) };
+          emit({ type: "log", message: `${[...edges.values()].reduce((n, v) => n + v.length, 0)} prerequisite edges${dropped ? ` (${dropped} invalid ones dropped)` : ""}` });
+        } catch (e) {
+          if (e instanceof CancelledError) throw e;
+          warnings.push(`the model could not propose prerequisites: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      stop();
+      emit({ type: "stage", stage: "llm", message: "Writing understanding cards with the model" });
+      const d = await this.ctx.defaults();
+      const out = await enrichDeck(deck, client, {
+        pageTitle: o.title, passagesFor: (id) => built.passages.get(id) ?? null, locatorFor: (id) => built.locators.get(id) ?? o.title,
+        cardsPerConcept: o.cardsPerConcept ?? d.cardsPerConcept, maxConcepts: o.maxConcepts ?? DOC_DEFAULT_MAX_CONCEPTS,
+        cache: fileCache(this.ctx.llmCacheDir), signal, onProgress: (message) => emit({ type: "log", message }),
+      });
+      deck = out.deck;
+      enrich = out.report;
+    } else warnings.push("no cards were written: the model was switched off, so this draft is a concept skeleton");
+    stop();
+
+    emit({ type: "stage", stage: "save", message: "Saving the draft" });
+    const reports: DraftReports = {
+      counts: { documents: docs.length, concepts: deck.concepts.length, words: built.report.words },
+      warnings, rejectedSentences: 0,
+      ...(enrich ? { llm: { added: enrich.added, calls: enrich.calls, promptTokens: enrich.promptTokens, completionTokens: enrich.completionTokens, concepts: enrich.concepts.map((c) => ({ id: c.id, status: c.status, added: c.added, rejected: c.rejected.length, ...(c.note ? { note: c.note } : {}) })) } } : {}),
+    };
+    const draft = await this.ctx.drafts.create(deck, reports);
+    emit({ type: "done", draftId: draft.id });
+    return this.ctx.drafts.summarize(draft);
+  }
 }
+
+/** Reads a file from disk. */
+const defaultRead = async (path: string): Promise<Uint8Array> => new Uint8Array(await (await import("node:fs/promises")).readFile(path));

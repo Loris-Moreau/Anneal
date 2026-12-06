@@ -15,6 +15,8 @@ export interface EnrichOptions {
   pageTitle: string;
   /** Source text for a concept, or null when there is none. The caller decides what counts as the concept's passage. */
   passagesFor(conceptId: string): string | null;
+  /** Where in the source a concept's passage is (a page range, a heading). Defaults to the deck's source reference. */
+  locatorFor?(conceptId: string): string;
   cardsPerConcept?: number;
   /** Cap on concepts attempted in one run: the main lever on cost. */
   maxConcepts?: number;
@@ -129,7 +131,7 @@ export async function enrichDeck(deck: Deck, client: ChatClient | null, o: Enric
       existing.add(id);
       added.push({
         id, conceptId: concept.id, type: r.type, format: "text", prompt: r.prompt, answer: r.reference_answer, aliases: [],
-        rubric: r.key_points, source: { locator: deck.meta.source.ref, excerpt: r.source_quote },
+        rubric: r.key_points, source: { locator: o.locatorFor?.(concept.id) ?? deck.meta.source.ref, excerpt: r.source_quote },
       });
       entry.added++;
     }

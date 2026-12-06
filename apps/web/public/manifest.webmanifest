@@ -1,0 +1,11 @@
+{
+  "name": "Anneal",
+  "short_name": "Anneal",
+  "description": "Study decks with spaced repetition, offline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14171c",
+  "theme_color": "#2f6fed",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

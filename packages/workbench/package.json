@@ -16,7 +16,8 @@
     "@anneal/llm": "workspace:*",
     "@anneal/wiki": "workspace:*",
     "zod": "^4.6.5",
-    "@anneal/scorer": "workspace:*"
+    "@anneal/scorer": "workspace:*",
+    "@anneal/ingest": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

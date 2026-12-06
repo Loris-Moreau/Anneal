@@ -8,5 +8,6 @@ export * from "./git";
 export * from "./settings";
 export * from "./generate";
 export * from "./scoring";
+export * from "./labeling";
 export * from "./service";
 export * from "./dispatch";

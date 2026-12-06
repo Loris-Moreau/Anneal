@@ -49,3 +49,7 @@ textarea { width: 100%; font-family: inherit; }
 .scorebar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 8px 12px; margin: 8px 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .practice-card { max-width: 720px; } .question { font-size: 16px; margin: 6px 0 10px; } .result { margin-top: 12px; }
 code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.filelist { list-style: none; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); } .filelist li { padding: 2px 0; }
+.labelform { border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px 12px; background: var(--panel); max-width: 760px; }
+.answerbox { margin: 4px 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.checklist { list-style: none; padding: 0; }

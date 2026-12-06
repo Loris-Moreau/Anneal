@@ -1,5 +1,6 @@
 /** Settings.tsx: deck repo folder, Wikipedia identity, model connection and API key. */
 import { useState } from "react";
+import { PROVIDERS, providerById } from "@anneal/llm";
 import type { SettingsPatch, SettingsView, LlmTestResult, WorkbenchApi } from "@anneal/workbench/shared";
 import type { AnnealBridge } from "../../shared/bridge";
 import { messageOf, useAsync } from "../hooks";
@@ -32,6 +33,7 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
   const [userAgent, setUserAgent] = useState(initial.userAgent);
   const [maxConcepts, setMaxConcepts] = useState(String(initial.maxConcepts));
   const [cardsPerConcept, setCardsPerConcept] = useState(String(initial.cardsPerConcept));
+  const [provider, setProvider] = useState(initial.llm.provider);
   const [baseUrl, setBaseUrl] = useState(initial.llm.baseUrl);
   const [model, setModel] = useState(initial.llm.model);
   const [rpm, setRpm] = useState(String(initial.llm.rpm));
@@ -40,6 +42,9 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
   const [temperature, setTemperature] = useState(initial.llm.temperature === null ? "" : String(initial.llm.temperature));
   const [localModels, setLocalModels] = useState(initial.scoring.localModels);
   const [llmJudge, setLlmJudge] = useState(initial.scoring.llmJudge);
+  const [lexical, setLexical] = useState(initial.scoring.lexical);
+  const [confirmOnly, setConfirmOnly] = useState(initial.scoring.confirmOnly);
+  const [missed, setMissed] = useState(String(initial.scoring.missedThreshold));
   const [covered, setCovered] = useState(String(initial.scoring.coveredThreshold));
   const [contradiction, setContradiction] = useState(String(initial.scoring.contradictionThreshold));
   const [apiKey, setApiKey] = useState("");
@@ -65,8 +70,8 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
       userAgent,
       maxConcepts: Number(maxConcepts),
       cardsPerConcept: Number(cardsPerConcept),
-      llm: { baseUrl, model, rpm: Number(rpm), jsonMode, reasoningEffort: effort, temperature: temperature.trim() === "" ? null : Number(temperature) },
-      scoring: { localModels, llmJudge, coveredThreshold: Number(covered), contradictionThreshold: Number(contradiction) },
+      llm: { provider, baseUrl, model, rpm: Number(rpm), jsonMode, reasoningEffort: effort, temperature: temperature.trim() === "" ? null : Number(temperature) },
+      scoring: { localModels, llmJudge, lexical, confirmOnly, missedThreshold: Number(missed), coveredThreshold: Number(covered), contradictionThreshold: Number(contradiction) },
       ...(apiKey ? { apiKey } : {}),
     });
 
@@ -124,7 +129,17 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
         <label className="inline">
           <input type="checkbox" checked={localModels} onChange={(e) => setLocalModels(e.target.checked)} /> Use local models for explanation cards (only when run from source with <code>pnpm app</code>; downloads about 100 MB on first use)
         </label>
+        <label className="inline">
+          <input type="checkbox" checked={lexical} onChange={(e) => setLexical(e.target.checked)} /> Use the simple word-overlap check for explanation cards (no models; calibrate it under Calibration first)
+        </label>
+        <label className="inline">
+          <input type="checkbox" checked={confirmOnly} onChange={(e) => setConfirmOnly(e.target.checked)} /> Confirm-only: the rubric scorer may accept an answer but never reject it (recommended)
+        </label>
         <div className="row-inputs">
+          <label>
+            Missed threshold (0 to 1, used when confirm-only is off)
+            <input value={missed} inputMode="decimal" onChange={(e) => setMissed(e.target.value)} />
+          </label>
           <label>
             Covered threshold (0 to 1, higher is stricter)
             <input value={covered} inputMode="decimal" onChange={(e) => setCovered(e.target.value)} />
@@ -137,8 +152,19 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
 
         <h3>Model connection</h3>
         <label>
-          Base URL (empty = Google AI Studio's OpenAI-compatible endpoint)
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+          Provider
+          <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+            {PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {providerById(provider)?.keyUrl && <p className="small muted">Create a key at {providerById(provider)!.keyUrl}</p>}
+        <label>
+          Base URL (empty = the provider's standard address)
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={providerById(provider)?.baseUrl || "https://your-server/v1"} />
         </label>
         <label>
           Model id

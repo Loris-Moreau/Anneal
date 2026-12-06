@@ -8,14 +8,15 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fetchPage } from "@anneal/wiki";
-import { CancelledError, createChatClient, type ChatClient } from "@anneal/llm";
+import { CancelledError, createClientFromConfig, type ChatClient } from "@anneal/llm";
 import type { LlmConfig } from "@anneal/llm";
 import type { KeyPointScorer } from "@anneal/core";
 import { cardIssuesOf, DraftStore, type Draft } from "./drafts";
-import { Generator } from "./generate";
+import { Generator, type GeneratorEvent } from "./generate";
 import { gitStatus, nodeGit, type GitRunner } from "./git";
 import { listPublished, loadPublished, repoHasDecksFolder, validateAll } from "./library";
 import { previewPublish, publishDraft } from "./publish";
+import { CalibrationService, LabelStore } from "./labeling";
 import { ScoreStore, ScoringService } from "./scoring";
 import type { SettingsService } from "./settings";
 import type { DraftView, GitStatus, JobEvent, LlmTestResult, WorkbenchApi } from "./shared";
@@ -42,11 +43,15 @@ export interface WorkbenchDeps {
   modelsDir?: string;
   /** Loads the local rubric scorer; replaceable in tests. */
   localScorer?: () => Promise<KeyPointScorer>;
+  /** Reads a picked document; replaceable in tests. */
+  readFile?: (path: string) => Promise<Uint8Array>;
 }
 
 /** The workbench and its event stream. */
 export interface Workbench {
   api: WorkbenchApi;
+  /** Marks files as chosen by the user. Documents can be read only after this; the UI cannot call it, only the file dialog code can. */
+  approveFiles(paths: readonly string[]): void;
   /** Registers a listener for job events. Returns a function that removes it. */
   subscribe(listener: (event: JobEvent) => void): () => void;
 }
@@ -56,13 +61,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   const drafts = new DraftStore(deps.draftsDir);
   const listeners = new Set<(e: JobEvent) => void>();
   const emit = (e: JobEvent) => listeners.forEach((l) => l(e));
-  const makeClient = deps.createClient ?? ((c: LlmConfig) =>
-    createChatClient({
-      baseUrl: c.baseUrl, model: c.model, rpm: c.rpm, jsonMode: c.jsonMode,
-      ...(c.apiKey ? { apiKey: c.apiKey } : {}),
-      ...(c.temperature !== undefined ? { temperature: c.temperature } : {}),
-      ...(c.reasoningEffort ? { reasoningEffort: c.reasoningEffort } : {}),
-    }));
+  const makeClient = deps.createClient ?? ((c: LlmConfig) => createClientFromConfig(c));
 
   /** The configured deck repo; rejects with a message the UI shows when it is not usable. */
   const requireRepo = async (): Promise<string> => {
@@ -72,11 +71,16 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   };
   const optionalRepo = async (): Promise<string | null> => (await deps.settings.view()).decksRepo;
 
+  /** Paths the user picked with the file dialog. */
+  const approved = new Set<string>();
+
   const generator = new Generator({
     fetchPage: async (title) => fetchPage(title, { userAgent: await deps.settings.userAgent(), ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
     createClient: async () => makeClient(await deps.settings.resolveLlm()),
     llmCacheDir: deps.llmCacheDir,
     drafts,
+    isApproved: (p) => approved.has(p),
+    ...(deps.readFile ? { readFile: deps.readFile } : {}),
     repo: optionalRepo,
     defaults: async () => {
       const s = await deps.settings.view();
@@ -84,8 +88,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     },
   });
 
+  const scoreStore = new ScoreStore(deps.scoresDir ?? join(dirname(deps.draftsDir), "scores"));
   const scoring = new ScoringService({
-    store: new ScoreStore(deps.scoresDir ?? join(dirname(deps.draftsDir), "scores")),
+    store: scoreStore,
     settings: deps.settings,
     repo: requireRepo,
     createClient: makeClient,
@@ -93,8 +98,33 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     ...(deps.localScorer ? { localScorer: deps.localScorer } : {}),
   });
 
+  const calibration = new CalibrationService({
+    labels: new LabelStore(join(dirname(deps.draftsDir), "calibration", "labels.json")),
+    scores: scoreStore, repo: requireRepo, deckIds: () => scoreStore.deckIds(),
+    localScorer: async () => (deps.localScorer ?? (async () => (await import("@anneal/scorer")).createLocalScorer(deps.modelsDir ? { cacheDir: deps.modelsDir } : {})))(),
+  });
+
   /** The one running generation, if any. */
   let running: { id: string; controller: AbortController } | null = null;
+
+  /** Starts a background job and returns its id at once; progress and the outcome arrive as events. Only one job runs at a time. */
+  const startJob = async (run: (emit: (e: GeneratorEvent) => void, signal: AbortSignal) => Promise<unknown>): Promise<{ jobId: string }> => {
+    if (running) throw new Error("A generation is already running. Cancel it or wait for it to finish.");
+    const id = (deps.newId ?? randomUUID)();
+    const controller = new AbortController();
+    running = { id, controller };
+    void (async () => {
+      try {
+        await run((e) => emit({ ...e, jobId: id } as JobEvent), controller.signal);
+      } catch (e) {
+        if (e instanceof CancelledError) emit({ jobId: id, type: "cancelled" });
+        else emit({ jobId: id, type: "error", message: e instanceof Error ? e.message : String(e) });
+      } finally {
+        running = null;
+      }
+    })();
+    return { jobId: id };
+  };
 
   /** Draft plus the data the review screen needs. */
   const toView = (d: Draft): DraftView => ({ summary: drafts.summarize(d), deck: d.deck, review: d.review, cardIssues: cardIssuesOf(d.deck), reports: d.reports });
@@ -131,24 +161,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     },
     planGeneration: (o) => generator.plan(o),
 
-    async startGeneration(o) {
-      if (running) throw new Error("A generation is already running. Cancel it or wait for it to finish.");
-      const id = (deps.newId ?? randomUUID)();
-      const controller = new AbortController();
-      running = { id, controller };
-      // Fire and forget: the UI follows progress through events, so this call returns immediately.
-      void (async () => {
-        try {
-          await generator.run(o, (e) => emit({ ...e, jobId: id } as JobEvent), controller.signal);
-        } catch (e) {
-          if (e instanceof CancelledError) emit({ jobId: id, type: "cancelled" });
-          else emit({ jobId: id, type: "error", message: e instanceof Error ? e.message : String(e) });
-        } finally {
-          running = null;
-        }
-      })();
-      return { jobId: id };
-    },
+    previewDocuments: (o) => generator.previewDocuments(o),
+    startGeneration: (o) => startJob((emit, signal) => generator.run(o, emit, signal)),
+    startDocumentGeneration: (o) => startJob((emit, signal) => generator.runDocuments(o, emit, signal)),
     async cancelJob(jobId) {
       if (running?.id === jobId) running.controller.abort();
     },
@@ -185,10 +200,21 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     getScores: (deckId) => scoring.getScores(deckId),
     listScores: () => scoring.listScores(),
     resetScores: (deckId) => scoring.resetScores(deckId),
+
+    listLabelCandidates: (deckId) => calibration.candidates(deckId),
+    saveLabel: (input) => calibration.save(input),
+    listLabels: () => calibration.list(),
+    deleteLabel: (id) => calibration.remove(id),
+    exportLabels: () => calibration.export(),
+    runCalibration: (scorer, constraints) => calibration.run(scorer, constraints),
+    async applyCalibration(t) {
+      return deps.settings.save({ scoring: { coveredThreshold: t.covered, missedThreshold: t.missed, contradictionThreshold: t.contradiction, confirmOnly: t.confirmOnly } });
+    },
   };
 
   return {
     api,
+    approveFiles: (paths) => paths.forEach((p) => approved.add(p)),
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

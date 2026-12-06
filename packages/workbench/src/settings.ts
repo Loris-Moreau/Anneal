@@ -7,7 +7,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { llmConfigFromEnv, type LlmConfig } from "@anneal/llm";
+import { llmConfigFromEnv, providerById, type LlmConfig } from "@anneal/llm";
 import { repoHasDecksFolder } from "./library";
 import type { SettingsPatch, SettingsView } from "./shared";
 
@@ -20,9 +20,9 @@ export const DEFAULT_SETTINGS: StoredSettings = {
   userAgent: "",
   maxConcepts: 6,
   cardsPerConcept: 3,
-  llm: { baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null },
+  llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null },
   // Confirm-only thresholds from calibration: the local scorer may only accept an answer, never reject one.
-  scoring: { localModels: false, llmJudge: true, coveredThreshold: 0.5, contradictionThreshold: 0.7 },
+  scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 },
 };
 
 /** Where secrets are kept. `available()` is false when the operating system cannot encrypt them. */
@@ -63,6 +63,10 @@ export function applyPatch(base: StoredSettings, patch: SettingsPatch): StoredSe
   if (patch.cardsPerConcept !== undefined) next.cardsPerConcept = int("cards per concept", patch.cardsPerConcept, 1, 8);
   const l = patch.llm;
   if (l) {
+    if (l.provider !== undefined) {
+      if (!providerById(l.provider)) throw new Error(`provider must be one of the listed providers, got "${l.provider}"`);
+      next.llm.provider = l.provider;
+    }
     if (l.baseUrl !== undefined) next.llm.baseUrl = l.baseUrl.trim();
     if (l.model !== undefined) next.llm.model = l.model.trim();
     if (l.rpm !== undefined) {
@@ -90,6 +94,9 @@ export function applyPatch(base: StoredSettings, patch: SettingsPatch): StoredSe
     };
     if (sc.localModels !== undefined) next.scoring.localModels = !!sc.localModels;
     if (sc.llmJudge !== undefined) next.scoring.llmJudge = !!sc.llmJudge;
+    if (sc.lexical !== undefined) next.scoring.lexical = !!sc.lexical;
+    if (sc.confirmOnly !== undefined) next.scoring.confirmOnly = !!sc.confirmOnly;
+    if (sc.missedThreshold !== undefined) next.scoring.missedThreshold = unit("missed threshold", sc.missedThreshold);
     if (sc.coveredThreshold !== undefined) next.scoring.coveredThreshold = unit("covered threshold", sc.coveredThreshold);
     if (sc.contradictionThreshold !== undefined) next.scoring.contradictionThreshold = unit("contradiction threshold", sc.contradictionThreshold);
   }
@@ -153,6 +160,7 @@ export class SettingsService {
     const key = (await this.secrets.get(KEY)) ?? this.env["ANNEAL_LLM_API_KEY"];
     const pick = (stored: string, name: string) => stored || this.env[name];
     return llmConfigFromEnv({
+      ANNEAL_LLM_PROVIDER: s.llm.provider,
       ANNEAL_LLM_BASE_URL: pick(s.llm.baseUrl, "ANNEAL_LLM_BASE_URL"),
       ANNEAL_LLM_MODEL: pick(s.llm.model, "ANNEAL_LLM_MODEL"),
       ANNEAL_LLM_API_KEY: key ?? undefined,

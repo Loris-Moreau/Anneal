@@ -6,9 +6,11 @@
  * hosts the React UI. The window is locked down: no Node integration, context isolation on, sandboxed, no
  * navigation away from the app, no new windows.
  */
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IpcMainInvokeEvent } from "electron";
+import { SUPPORTED_EXTENSIONS } from "@anneal/ingest";
 import { createDispatcher, createWorkbench, dataFolders, SettingsService, type Workbench } from "@anneal/workbench";
 import { IPC } from "../shared/bridge";
 import { createSafeStorageSecrets } from "./secrets";
@@ -103,6 +105,14 @@ export async function startApp(electron: ElectronLike, cfg: AppConfig): Promise<
     assertTrusted(e);
     const r = await dialog.showOpenDialog({ properties: ["openDirectory"] });
     return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle(IPC.pickFiles, async (e) => {
+    assertTrusted(e);
+    const r = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"], filters: [{ name: "Documents", extensions: [...SUPPORTED_EXTENSIONS] }, { name: "All files", extensions: ["*"] }] });
+    if (r.canceled) return [];
+    // Only files picked here can be read later: the page cannot ask for an arbitrary path.
+    workbench.approveFiles(r.filePaths);
+    return Promise.all(r.filePaths.map(async (path) => ({ path, name: basename(path), bytes: await stat(path).then((s) => s.size, () => 0) })));
   });
   ipcMain.handle(IPC.openExternal, async (e, url: unknown) => {
     assertTrusted(e);

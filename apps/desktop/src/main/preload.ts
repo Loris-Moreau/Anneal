@@ -1,7 +1,7 @@
 /**
  * preload.ts: runs in the page's isolated context before the UI loads and exposes `window.anneal`.
  *
- * Only these four functions cross the boundary. The page gets no `require`, no `ipcRenderer`, and cannot pick a
+ * Only these five functions cross the boundary. The page gets no `require`, no `ipcRenderer`, and cannot pick a
  * channel name: the channels are fixed here.
  */
 import { contextBridge, ipcRenderer } from "electron";
@@ -17,6 +17,7 @@ const bridge: AnnealBridge = {
     return () => void ipcRenderer.removeListener(IPC.event, handler);
   },
   pickFolder: () => ipcRenderer.invoke(IPC.pickFolder),
+  pickFiles: () => ipcRenderer.invoke(IPC.pickFiles),
   openExternal: (url) => ipcRenderer.invoke(IPC.openExternal, url),
 };
 

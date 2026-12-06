@@ -123,6 +123,33 @@ Layout: `packages/workbench` (all logic, no Electron: library, drafts, publish, 
 
 CI installs only what the CLI needs (`pnpm install --frozen-lockfile --filter "@anneal/cli..."`), so the Anneal-Decks workflows do not download Electron.
 
+### Decks from your own documents
+
+**Documents** takes one or more files and makes one deck: PDF, Word (.docx), OpenDocument (.odt, .odp), PowerPoint (.pptx), EPUB, HTML, RTF, Markdown and plain text. Each file is read into sections (headings and paragraphs; PDF headings are found by font size, running headers and footers are removed, hyphenated words are rejoined), cut into concepts by its own structure, and the model writes the cards from each concept's text. Every card keeps where it came from ("report.pdf, pages 3 to 5"). **Preview** shows the concepts and the token cost before anything is sent.
+
+- Decks from documents are **private** by default: they stay on your computer and cannot be published. Choose an open license only for content you may share.
+- Concept links: none, reading order, or proposed by the model (one extra call; cycles are removed).
+- Limits: scanned PDFs have no text layer and are refused (there is no OCR); multi-column PDFs are read across the columns; old binary .doc and .ppt must be saved as .docx and .pptx.
+
+### Concept graph, calibration and model providers
+
+- Every deck has a **Graph** tab: concepts as boxes, prerequisites as arrows, top to bottom in learning order; selecting one shows what it needs, what needs it, and its questions.
+- **Calibration** turns your own judgement into thresholds for the rubric scorer: label practice answers (or write your own) by ticking which key points each covers, then run the calibration on the labeled set and apply the thresholds it recommends. About 60 labeled answers over several questions give usable thresholds.
+- **Providers** (Settings): Google AI Studio, Anthropic (Claude, its own adapter), OpenAI, Groq, Mistral, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible server. Model ids are not built in; copy a current one from the provider.
+
+## Web app
+
+`apps/web` is the learner app: browse the deck repository (or open deck files), study with spaced repetition (FSRS) and concept gating, type answers that are checked by string match and, if you set up a model, by an LLM judge, and see a concept graph coloured by what you know. Progress is stored in your browser (IndexedDB) and works offline (installable as an app). Back up with Settings, Download a backup.
+
+```
+pnpm web           # development server
+pnpm web:build     # static files in apps/web/dist, ready for any web host
+```
+
+To publish it on GitHub Pages: repository Settings, Pages, Source: "GitHub Actions"; the **Deploy web app** workflow then builds and publishes on every push to main.
+
+An API key kept in a browser is readable by that page's own code. Use a key with a spending limit and no other permissions; keys are never included in backups.
+
 ## Design rules enforced in code
 
 - Content (`Deck`, `Card`) never holds scheduling data. Scheduling state (`CardState`) is private and keyed by stable card id.

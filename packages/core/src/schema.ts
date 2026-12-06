@@ -72,6 +72,8 @@ export const DeckMetaSchema = z.object({
   pipelineVersion: z.string().min(1),
   /** Present when an LLM wrote some of the cards. */
   generation: z.object({ model: z.string(), promptVersion: z.string() }).optional(),
+  /** The files a deck was built from (decks made from documents): name, format, content hash, and page or slide count. */
+  sources: z.array(z.object({ name: z.string(), format: z.string(), sha256: z.string(), pages: z.number().optional() })).optional(),
   sha256: z.string().optional(),
 });
 /** Validated deck metadata. */

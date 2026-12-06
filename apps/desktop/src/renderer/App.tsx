@@ -3,6 +3,8 @@ import { useState } from "react";
 import type { WorkbenchApi } from "@anneal/workbench/shared";
 import type { AnnealBridge } from "../shared/bridge";
 import { DeckViewer } from "./components/DeckViewer";
+import { Calibration } from "./components/Calibration";
+import { Documents } from "./components/Documents";
 import { Drafts } from "./components/Drafts";
 import { Generate } from "./components/Generate";
 import { Library } from "./components/Library";
@@ -11,12 +13,12 @@ import { Settings } from "./components/Settings";
 import { StatusBar } from "./components/StatusBar";
 
 /** What the main area shows. Deck and draft views carry the id they open. */
-type View = { kind: "library" } | { kind: "deck"; id: string } | { kind: "generate" } | { kind: "drafts" } | { kind: "draft"; id: string } | { kind: "settings" };
+type View = { kind: "library" } | { kind: "deck"; id: string } | { kind: "generate" } | { kind: "documents" } | { kind: "calibration" } | { kind: "drafts" } | { kind: "draft"; id: string } | { kind: "settings" };
 
 /** Props of the application shell: the API, the bridge functions it needs, and a test hook for the search delay. */
 interface Props {
   api: WorkbenchApi;
-  bridge: Pick<AnnealBridge, "onEvent" | "pickFolder" | "openExternal">;
+  bridge: Pick<AnnealBridge, "onEvent" | "pickFolder" | "pickFiles" | "openExternal">;
   /** Passed through to Generate; tests set it to 0. */
   searchDelay?: number;
 }
@@ -25,6 +27,8 @@ interface Props {
 const NAV: { label: string; open: View; owns: View["kind"][] }[] = [
   { label: "Library", open: { kind: "library" }, owns: ["library", "deck"] },
   { label: "Generate", open: { kind: "generate" }, owns: ["generate"] },
+  { label: "Documents", open: { kind: "documents" }, owns: ["documents"] },
+  { label: "Calibration", open: { kind: "calibration" }, owns: ["calibration"] },
   { label: "Drafts", open: { kind: "drafts" }, owns: ["drafts", "draft"] },
   { label: "Settings", open: { kind: "settings" }, owns: ["settings"] },
 ];
@@ -52,6 +56,8 @@ export function App({ api, bridge, searchDelay }: Props) {
         {view.kind === "generate" && (
           <Generate api={api} bridge={bridge} onOpenDraft={(id) => setView({ kind: "draft", id })} onOpenSettings={() => setView({ kind: "settings" })} {...(searchDelay !== undefined ? { searchDelay } : {})} />
         )}
+        {view.kind === "documents" && <Documents api={api} bridge={bridge} onOpenDraft={(id) => setView({ kind: "draft", id })} onOpenSettings={() => setView({ kind: "settings" })} />}
+        {view.kind === "calibration" && <Calibration api={api} />}
         {view.kind === "drafts" && <Drafts api={api} refreshKey={refreshKey} onOpen={(id) => setView({ kind: "draft", id })} />}
         {view.kind === "draft" && <ReviewScreen api={api} id={view.id} onBack={() => setView({ kind: "drafts" })} onPublished={refresh} openExternal={openExternal} />}
         {view.kind === "settings" && <Settings api={api} bridge={bridge} onSaved={refresh} />}

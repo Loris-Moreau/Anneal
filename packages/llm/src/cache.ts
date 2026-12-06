@@ -1,9 +1,6 @@
 /**
  * cache.ts: remembering model output so that running the same page again costs nothing.
  */
-
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { sha256Hex } from "@anneal/core";
 
 /** Caches validated model output (before gating), so changing a gate never costs another call. */
@@ -16,24 +13,6 @@ export interface LlmCache {
 export function memoryCache(): LlmCache {
   const m = new Map<string, unknown>();
   return { get: async (k) => m.get(k), set: async (k, v) => void m.set(k, v) };
-}
-
-/** A cache that keeps one JSON file per key in a folder. Unreadable or missing files count as a miss. */
-export function fileCache(dir: string): LlmCache {
-  const path = (k: string) => join(dir, `${k}.json`);
-  return {
-    async get(k) {
-      try {
-        return JSON.parse(await readFile(path(k), "utf8"));
-      } catch {
-        return undefined;
-      }
-    },
-    async set(k, v) {
-      await mkdir(dir, { recursive: true });
-      await writeFile(path(k), JSON.stringify(v));
-    },
-  };
 }
 
 /**

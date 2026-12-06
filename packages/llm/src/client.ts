@@ -69,8 +69,14 @@ export class LlmHttpError extends Error {
   }
 }
 
-/** HTTP statuses worth retrying: rate limited or server trouble. */
-const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+/** HTTP statuses worth retrying: rate limited or server trouble (529 is Anthropic's "overloaded"). */
+export const RETRYABLE = new Set([429, 500, 502, 503, 504, 529]);
+
+/** How long to wait before retry number `attempt`: the server's Retry-After if it sent one, else exponential backoff with jitter. */
+export function retryDelayMs(res: Response, attempt: number, jitter: () => number): number {
+  const ra = Number(res.headers?.get?.("retry-after"));
+  return Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + jitter() / 2);
+}
 
 /**
  * Creates a client. It spaces requests to stay under the requests-per-minute limit, retries rate-limit and
@@ -146,9 +152,7 @@ export function createChatClient(o: ChatClientOptions): ChatClient {
         }
         if (RETRYABLE.has(res.status) && attempt < maxRetries) {
           stats.retries++;
-          const ra = Number(res.headers?.get?.("retry-after"));
-          const delay = Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + jitter() / 2);
-          await sleep(delay);
+          await sleep(retryDelayMs(res, attempt, jitter));
           continue;
         }
         throw new LlmHttpError(res.status, body);

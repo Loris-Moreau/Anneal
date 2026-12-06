@@ -14,7 +14,7 @@ const row: DeckSummary = {
 /** The whole app over a fake API whose draft reacts to review decisions. */
 function setup(over: Parameters<typeof fakeApi>[0] = {}) {
   const bus = eventBus();
-  const bridge = { onEvent: bus.onEvent, pickFolder: vi.fn(async () => null), openExternal: vi.fn(async () => {}) };
+  const bridge = { onEvent: bus.onEvent, pickFolder: vi.fn(async () => null), pickFiles: vi.fn(async () => []), openExternal: vi.fn(async () => {}) };
   let current: DraftView = draftView();
   const api = fakeApi({
     listDecks: async () => [row],
@@ -31,7 +31,7 @@ function setup(over: Parameters<typeof fakeApi>[0] = {}) {
     publishDraft: async () => ({ writtenTo: "E:\\Anneal-Decks\\decks\\wiki-test", sha256: "a".repeat(64), preview: { blockers: [], issues: [], finalCardCount: 3, excludedCards: 0, prunedConcepts: [], diff: null } }),
     gitStatus: async () => ({ isRepo: true, branch: "main", ahead: 0, behind: 0, changes: [], changedDecks: [], clean: true }),
     validateRepo: async () => ({ decks: 1, withIssues: 0, problems: [] }),
-    getSettings: async () => ({ decksRepo: null, decksRepoValid: false, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }),
+    getSettings: async () => ({ decksRepo: null, decksRepoValid: false, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }),
     searchWikipedia: async () => [],
     ...over,
   });
@@ -60,6 +60,20 @@ describe("App navigation", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     await user.click(nav("Library"));
     expect(await screen.findByText("wiki-test")).toBeTruthy();
+  });
+
+  it("has a Documents page for building decks from files", async () => {
+    const { user } = setup();
+    await user.click(nav("Documents"));
+    expect(screen.getByRole("heading", { name: "Deck from documents" })).toBeTruthy();
+    expect(nav("Documents").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("has a Calibration page", async () => {
+    const { user } = setup({ listLabels: async () => ({ items: [], truth: { all: 0, some: 0, none: 0 } }), listLabelCandidates: async () => [] });
+    await user.click(nav("Calibration"));
+    expect(screen.getByRole("heading", { name: "Calibration" })).toBeTruthy();
+    expect(nav("Calibration").getAttribute("aria-current")).toBe("page");
   });
 
   it("opens a deck, keeps Library highlighted, links to the source page, and returns", async () => {
@@ -126,7 +140,7 @@ describe("App workflows", () => {
   });
 
   it("reloads status after settings are saved", async () => {
-    const { api, user } = setup({ saveSettings: async () => ({ decksRepo: "E:\\x", decksRepoValid: true, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }) });
+    const { api, user } = setup({ saveSettings: async () => ({ decksRepo: "E:\\x", decksRepoValid: true, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }) });
     await user.click(nav("Settings"));
     await screen.findByRole("heading", { name: "Settings" });
     const before = api.gitStatus.mock.calls.length;

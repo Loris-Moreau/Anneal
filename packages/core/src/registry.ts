@@ -101,7 +101,7 @@ export interface RegistrySource {
   ref: string;
 }
 /** The fetch function the client helpers use (replaceable in tests). */
-type Fetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
+export type Fetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
 
 /** jsDelivr URL of a file in the deck repository at the given ref. */
 export const cdnUrl = (s: RegistrySource, path: string) => `https://cdn.jsdelivr.net/gh/${s.owner}/${s.repo}@${s.ref}/${path}`;

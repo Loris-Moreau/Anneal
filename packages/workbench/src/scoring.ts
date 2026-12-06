@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { gradeAnswer, MemoryVerdictCache, type Card, type KeyPointScorer } from "@anneal/core";
 import { createLlmJudge, type ChatClient, type LlmConfig } from "@anneal/llm";
+import { createLexicalScorer } from "@anneal/scorer";
 import { assertSafeId, loadPublished } from "./library";
 import type { SettingsService } from "./settings";
 import type { AnswerResult, AnswerVerdict, DeckScores, ScoreSummary } from "./shared";
@@ -205,8 +206,11 @@ export class ScoringService {
       }
     }
 
+    // The word-overlap check needs no models, so it also serves as the fallback when the models cannot load.
+    if (!scorer && s.scoring.lexical && card.rubric.length > 0) scorer = createLexicalScorer();
+
     const g = await gradeAnswer(card, text, { ...(scorer ? { scorer } : {}), ...(judge ? { judge } : {}), cache: this.verdicts }, {
-      tier2: { covered: s.scoring.coveredThreshold, missed: 0.3, contradiction: s.scoring.contradictionThreshold, confirmOnly: true },
+      tier2: { covered: s.scoring.coveredThreshold, missed: s.scoring.missedThreshold, contradiction: s.scoring.contradictionThreshold, confirmOnly: s.scoring.confirmOnly },
       allowLlm: !!judge,
     });
 

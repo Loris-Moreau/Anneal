@@ -6,6 +6,7 @@ import type { WorkbenchApi } from "@anneal/workbench/shared";
 import { Tabs } from "../ui";
 import { CardBrowser } from "./CardBrowser";
 import { ConceptList } from "./ConceptList";
+import { GraphTab } from "./GraphTab";
 import { PracticePanel } from "./PracticePanel";
 
 /** What the deck body needs: the deck, optional review and problem data, and the review actions. */
@@ -26,7 +27,7 @@ interface Props {
 }
 
 /** The tabs of the deck body. */
-type Tab = "cards" | "concepts" | "practice" | "info";
+type Tab = "cards" | "concepts" | "graph" | "practice" | "info";
 
 /** Cards, Concepts and Info tabs for one deck. */
 export function DeckBody({ deck, review, cardIssues, issues = [], onSetReview, onEdit, openExternal, busy, hideAnswers, practice }: Props) {
@@ -47,6 +48,7 @@ export function DeckBody({ deck, review, cardIssues, issues = [], onSetReview, o
         tabs={[
           { id: "cards", label: `Cards (${deck.cards.length})` },
           { id: "concepts", label: `Concepts (${deck.concepts.length})` },
+          { id: "graph", label: "Graph" },
           ...(practice ? [{ id: "practice" as const, label: "Practice" }] : []),
           { id: "info", label: "Info" },
         ]}
@@ -66,6 +68,7 @@ export function DeckBody({ deck, review, cardIssues, issues = [], onSetReview, o
         />
       )}
       {tab === "concepts" && <ConceptList deck={deck} />}
+      {tab === "graph" && <GraphTab deck={deck} />}
       {tab === "practice" && practice && <PracticePanel api={practice.api} deck={deck} {...(practice.onScoresChanged ? { onScoresChanged: practice.onScoresChanged } : {})} />}
       {tab === "info" && (
         <>

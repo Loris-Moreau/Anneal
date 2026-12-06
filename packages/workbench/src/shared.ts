@@ -195,6 +195,49 @@ export interface WikiHit {
   url: string;
 }
 
+/* ------------------------------------------------------------------ documents -------- */
+
+/** A file the user picked. Only files picked through the app's own file dialog can be read. */
+export interface DocumentFile {
+  path: string;
+  name: string;
+  bytes: number;
+}
+
+/** How concepts of a document deck are linked. */
+export type PrerequisiteMode = "none" | "sequence" | "model";
+
+/** What to build a deck from: one or more documents. */
+export interface DocumentOptions {
+  /** Paths returned by the file picker. */
+  files: string[];
+  /** Deck title. The deck id is made from it. */
+  title: string;
+  /** "private" keeps the deck on this computer (all rights reserved); any other value is an open license the content is under. */
+  license: string;
+  /** Write cards with the model. Without it the result is a concept skeleton with no cards. */
+  llm: boolean;
+  /** "none": no edges. "sequence": each concept needs the one before it in the same file. "model": the model proposes the edges. */
+  prerequisites: PrerequisiteMode;
+  maxConcepts?: number;
+  cardsPerConcept?: number;
+  /** Concepts are cut to about this many words. */
+  maxChunkWords?: number;
+}
+
+/** What building a document deck would do, computed without calling the model. */
+export interface DocumentPreview {
+  documents: { name: string; format: string; title: string; sections: number; words: number; pages?: number; concepts: number; warnings: string[] }[];
+  /** Files that could not be read, with the reason. */
+  errors: { name: string; message: string }[];
+  concepts: { id: string; title: string; locator: string; words: number; tokens: number; status: string; note?: string }[];
+  words: number;
+  warnings: string[];
+  /** Calls and size of the card-writing step, when the model is switched on. */
+  llm?: { calls: number; estimatedInputTokens: number; firstPrompt?: { conceptId: string; system: string; user: string } };
+  draftExists: boolean;
+}
+
 /* ------------------------------------------------------------------ status & settings */
 
 /** Read-only state of the deck repo's git checkout. The app never changes it. */
@@ -227,13 +270,19 @@ export interface SettingsView {
   userAgent: string;
   maxConcepts: number;
   cardsPerConcept: number;
-  llm: { baseUrl: string; model: string; rpm: number; jsonMode: "schema" | "object" | "none"; reasoningEffort: string; temperature: number | null };
+  llm: { provider: string; baseUrl: string; model: string; rpm: number; jsonMode: "schema" | "object" | "none"; reasoningEffort: string; temperature: number | null };
   /** How typed answers are scored in the Practice tab. */
   scoring: {
     /** Use the local embedding + NLI models for explanation cards (runs from source only; models download on first use). */
     localModels: boolean;
     /** Ask the LLM to judge answers the free checks cannot settle (needs the model connection and key). */
     llmJudge: boolean;
+    /** Use the simple word-overlap check for explanation cards: no models, works in the packaged app. Calibrate it first. */
+    lexical: boolean;
+    /** Only accept answers, never reject them, with the rubric scorer (recommended: the costly error is unearned credit). */
+    confirmOnly: boolean;
+    /** Support (0 to 1) below which a key point counts as missed. Used when confirm-only is off. */
+    missedThreshold: number;
     /** Minimum support (0 to 1) for the local scorer to accept a key point as covered. Higher is stricter. */
     coveredThreshold: number;
     /** Contradiction probability (0 to 1) at or above which the local scorer hands the answer on instead of accepting it. */
@@ -310,6 +359,76 @@ export interface DeckScores extends ScoreSummary {
   cards: Record<string, { verdict: AnswerVerdict; attempts: number }>;
 }
 
+/* ------------------------------------------------------------------ calibration ------ */
+
+/** An answer waiting for a human label. */
+export interface LabelCandidate {
+  /** Stable id: the same attempt always has the same id, so a labeled answer disappears from the queue. */
+  id: string;
+  deckId: string;
+  deckTitle: string;
+  cardId: string;
+  prompt: string;
+  reference: string;
+  rubric: string[];
+  answer: string;
+}
+
+/** What you decide about one answer: for each key point of the card, does the answer cover it? */
+export interface LabelInput {
+  deckId: string;
+  cardId: string;
+  answer: string;
+  covered: boolean[];
+  /** The practice attempt this answer came from, if any. */
+  attemptId?: string;
+}
+
+/** One labeled answer as the dataset lists it. */
+export interface LabeledAnswer {
+  id: string;
+  prompt: string;
+  reference: string;
+  rubric: string[];
+  answer: string;
+  covered: boolean[];
+  source: "human" | "authored" | "synthetic";
+}
+
+/** The labeled dataset and how it is made up. */
+export interface LabelSet {
+  items: LabeledAnswer[];
+  /** Answers covering all, some, or none of their key points. */
+  truth: { all: number; some: number; none: number };
+}
+
+/** Settings of the tier 2 scorer a calibration run found best. */
+export interface TierThresholds {
+  covered: number;
+  missed: number;
+  contradiction: number;
+  confirmOnly: boolean;
+}
+
+/** What a calibration run measured and recommends. */
+export interface CalibrationRun {
+  scorer: "lexical" | "local";
+  datasetSize: number;
+  /** The recommended thresholds, or null when no setting met the constraints (the scorer is not usable yet). */
+  best: (TierThresholds & { settled: number; falseAccept: number; falseReject: number; misgrade: number }) | null;
+  /** The full human-readable report, with the sweep, separation of covered from uncovered points, and warnings. */
+  report: string;
+  warnings: string[];
+}
+
+/** Limits a setting must meet to be recommended. All are shares from 0 to 1. */
+export interface CalibrationConstraints {
+  maxFalseAccept: number;
+  maxFalseReject: number;
+  maxMisgrade: number;
+  minCoverage: number;
+}
+
 /* ------------------------------------------------------------------ the API --------- */
 
 /**
@@ -325,6 +444,10 @@ export interface WorkbenchApi {
   loadDeck(id: string): Promise<DeckView>;
 
   searchWikipedia(query: string): Promise<WikiHit[]>;
+  /** Reads the picked documents and shows the concepts they would become. Calls no model. */
+  previewDocuments(options: DocumentOptions): Promise<DocumentPreview>;
+  /** Builds a draft deck from the picked documents. Like startGeneration: returns at once, progress arrives as JobEvents. */
+  startDocumentGeneration(options: DocumentOptions): Promise<{ jobId: string }>;
   planGeneration(options: GenerateOptions): Promise<GenerationPlan>;
   /** Starts a job and returns at once; progress arrives as JobEvents. Only one job runs at a time. */
   startGeneration(options: GenerateOptions): Promise<{ jobId: string }>;
@@ -349,13 +472,27 @@ export interface WorkbenchApi {
   /** Score summary of every deck that has attempts, by deck id. */
   listScores(): Promise<Record<string, ScoreSummary>>;
   resetScores(deckId: string): Promise<void>;
+
+  /** Practice answers to explanation cards that have no label yet (optionally for one deck). */
+  listLabelCandidates(deckId?: string): Promise<LabelCandidate[]>;
+  /** Saves a label (a new answer, or a change to an earlier label of the same answer). */
+  saveLabel(input: LabelInput): Promise<LabelSet>;
+  listLabels(): Promise<LabelSet>;
+  deleteLabel(id: string): Promise<LabelSet>;
+  /** The dataset as JSON text, in the format the command-line calibration reads. */
+  exportLabels(): Promise<string>;
+  /** Scores every labeled answer with the chosen scorer and searches for the best thresholds. Needs at least 10 labeled answers. */
+  runCalibration(scorer: "lexical" | "local", constraints?: Partial<CalibrationConstraints>): Promise<CalibrationRun>;
+  /** Makes a run's thresholds the ones used when scoring answers. */
+  applyCalibration(thresholds: TierThresholds): Promise<SettingsView>;
 }
 
 /** Names of every method of WorkbenchApi. The IPC layer accepts only these names. */
 export const API_METHODS = [
-  "getSettings", "saveSettings", "testLlm", "listDecks", "loadDeck", "searchWikipedia", "planGeneration", "startGeneration",
+  "getSettings", "saveSettings", "testLlm", "listDecks", "loadDeck", "searchWikipedia", "previewDocuments", "startDocumentGeneration", "planGeneration", "startGeneration",
   "cancelJob", "listDrafts", "loadDraft", "deleteDraft", "setReview", "editCard", "previewPublish", "publishDraft", "gitStatus", "validateRepo",
   "checkAnswer", "rateAnswer", "getScores", "listScores", "resetScores",
+  "listLabelCandidates", "saveLabel", "listLabels", "deleteLabel", "exportLabels", "runCalibration", "applyCalibration",
 ] as const satisfies readonly (keyof WorkbenchApi)[];
 
 /* ------------------------------------------------------------------ pure view helpers - */

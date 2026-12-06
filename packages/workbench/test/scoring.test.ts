@@ -92,6 +92,14 @@ describe("ScoringService.checkAnswer", () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
+  it("can use the simple word-overlap check for explanations, without any model", async () => {
+    const { svc } = await setup({ configure: false, scoring: { lexical: true, coveredThreshold: 0.8 } });
+    const good = await svc.checkAnswer("wiki-test", "c_2", "The first claim holds and so does the second claim holds.");
+    expect(good).toMatchObject({ verdict: "correct", tier: 2, needsSelfRating: false });
+    const vague = await svc.checkAnswer("wiki-test", "c_2", "Something about cells.");
+    expect(vague.needsSelfRating).toBe(true); // confirm-only: it never rejects, the learner decides
+  });
+
   it("respects the covered threshold from the settings", async () => {
     const lenient = await setup({ scorer: async () => supportScorer(0.55), scoring: { localModels: true, coveredThreshold: 0.5 }, configure: false });
     expect((await lenient.svc.checkAnswer("wiki-test", "c_2", "ok")).tier).toBe(2);

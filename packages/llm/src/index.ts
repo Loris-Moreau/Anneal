@@ -3,6 +3,8 @@
  */
 
 export * from "./client";
+export * from "./anthropic";
+export * from "./providers";
 export * from "./json";
 export * from "./schema";
 export * from "./prompt";
@@ -12,3 +14,4 @@ export * from "./generate";
 export * from "./enrich";
 export * from "./config";
 export * from "./judge";
+export * from "./prerequisites";

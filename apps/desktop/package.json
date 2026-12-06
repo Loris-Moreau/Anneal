@@ -36,15 +36,35 @@
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.3",
+    "@anneal/llm": "workspace:*",
+    "@anneal/ingest": "workspace:*",
+    "@anneal/ui": "workspace:*"
   },
   "build": {
     "appId": "org.anneal.workbench",
     "productName": "Anneal Workbench",
-    "directories": { "output": "release" },
-    "files": ["dist/**", "!**/*.map", "package.json"],
-    "win": { "target": ["nsis", "portable"] },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "artifactName": "Anneal-Workbench-Setup-${version}.exe" },
-    "portable": { "artifactName": "Anneal-Workbench-${version}-portable.exe" }
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "!**/*.map",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Anneal-Workbench-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Anneal-Workbench-${version}-portable.exe"
+    }
   }
 }

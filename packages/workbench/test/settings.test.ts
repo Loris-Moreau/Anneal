@@ -23,10 +23,16 @@ describe("applyPatch", () => {
     [{ llm: { reasoningEffort: "max" } }, /reasoning effort/], [{ llm: { temperature: Number.NaN } }, /temperature/],
   ])("rejects %j", (patch, message) => expect(() => applyPatch(DEFAULT_SETTINGS, patch as never)).toThrow(message));
   it("merges scoring settings and checks thresholds are between 0 and 1", () => {
-    expect(applyPatch(DEFAULT_SETTINGS, { scoring: { localModels: true, llmJudge: false, coveredThreshold: 0.6, contradictionThreshold: 0.8 } }).scoring).toEqual({ localModels: true, llmJudge: false, coveredThreshold: 0.6, contradictionThreshold: 0.8 });
-    expect(DEFAULT_SETTINGS.scoring).toEqual({ localModels: false, llmJudge: true, coveredThreshold: 0.5, contradictionThreshold: 0.7 });
+    expect(applyPatch(DEFAULT_SETTINGS, { scoring: { localModels: true, llmJudge: false, lexical: true, confirmOnly: false, missedThreshold: 0.2, coveredThreshold: 0.6, contradictionThreshold: 0.8 } }).scoring).toEqual({ localModels: true, llmJudge: false, lexical: true, confirmOnly: false, missedThreshold: 0.2, coveredThreshold: 0.6, contradictionThreshold: 0.8 });
+    expect(DEFAULT_SETTINGS.scoring).toEqual({ localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 });
     for (const bad of [-0.1, 1.5, Number.NaN]) expect(() => applyPatch(DEFAULT_SETTINGS, { scoring: { coveredThreshold: bad } })).toThrow(/covered threshold/);
     expect(() => applyPatch(DEFAULT_SETTINGS, { scoring: { contradictionThreshold: 2 } })).toThrow(/contradiction threshold/);
+    expect(() => applyPatch(DEFAULT_SETTINGS, { scoring: { missedThreshold: -1 } })).toThrow(/missed threshold/);
+  });
+  it("accepts a known provider and rejects an unknown one", () => {
+    expect(applyPatch(DEFAULT_SETTINGS, { llm: { provider: "anthropic" } }).llm.provider).toBe("anthropic");
+    expect(DEFAULT_SETTINGS.llm.provider).toBe("gemini");
+    expect(() => applyPatch(DEFAULT_SETTINGS, { llm: { provider: "skynet" } })).toThrow(/provider must be one of/);
   });
   it("clears the deck repo with null or empty text", () => {
     expect(applyPatch({ ...DEFAULT_SETTINGS, decksRepo: "/x" }, { decksRepo: null }).decksRepo).toBeNull();
@@ -78,6 +84,14 @@ describe("SettingsService", () => {
     expect(await svc.resolveLlm()).toMatchObject({ model: "env-model", apiKey: "env-key", rpm: 5, jsonMode: "schema" });
     await svc.save({ llm: { model: "chosen", rpm: 7, reasoningEffort: "low", temperature: 0.1 }, apiKey: "stored" });
     expect(await svc.resolveLlm()).toMatchObject({ model: "chosen", apiKey: "stored", rpm: 7, reasoningEffort: "low", temperature: 0.1 });
+  });
+
+  it("resolves a provider's base URL, and does not need a key for a local one", async () => {
+    const { svc } = await service();
+    await svc.save({ llm: { provider: "anthropic", model: "m" }, apiKey: "k" });
+    expect(await svc.resolveLlm()).toMatchObject({ provider: "anthropic", baseUrl: "https://api.anthropic.com", apiKey: "k" });
+    await svc.save({ llm: { provider: "ollama", model: "llama" }, apiKey: null });
+    expect(await svc.resolveLlm()).toMatchObject({ provider: "ollama", baseUrl: "http://localhost:11434/v1" });
   });
 
   it("explains what is missing when the model is not configured", async () => {

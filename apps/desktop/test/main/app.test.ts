@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,7 +39,7 @@ async function fakeElectron(options: { lock?: boolean } = {}) {
   const electron = {
     app, BrowserWindow: FakeWindow,
     ipcMain: { handle: vi.fn((channel: string, fn: Handler) => void handlers.set(channel, fn)) },
-    dialog: { showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ["/chosen/folder"] })) },
+    dialog: { showOpenDialog: vi.fn(async (_options?: unknown) => ({ canceled: false, filePaths: ["/chosen/folder"] })) },
     shell: { openExternal: vi.fn(async () => {}) },
     session: { defaultSession: { webRequest } },
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
@@ -167,6 +167,24 @@ describe("startApp", () => {
     expect(await pick(FROM_APP)).toBe("/chosen/folder");
     f.raw.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     expect(await pick(FROM_APP)).toBeNull();
+    await expect(pick(FROM_ELSEWHERE)).rejects.toThrow(/untrusted/);
+  });
+
+  it("lets the user pick documents, makes them readable by the workbench, and returns name and size", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pick-"));
+    const file = join(dir, "notes.txt");
+    await writeFile(file, "hello world");
+    const f = await fakeElectron();
+    f.raw.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [file, join(dir, "gone.pdf")] });
+    const { workbench } = await startApp(f.electron, cfg());
+    const approve = vi.spyOn(workbench, "approveFiles");
+    const pick = f.handlers.get(IPC.pickFiles)!;
+    expect(await pick(FROM_APP)).toEqual([{ path: file, name: "notes.txt", bytes: 11 }, { path: join(dir, "gone.pdf"), name: "gone.pdf", bytes: 0 }]);
+    expect(approve).toHaveBeenCalledWith([file, join(dir, "gone.pdf")]);
+    expect(f.raw.dialog.showOpenDialog.mock.calls[0]![0]).toMatchObject({ properties: ["openFile", "multiSelections"], filters: [{ name: "Documents", extensions: expect.arrayContaining(["pdf", "docx", "odt", "pptx"]) }, { name: "All files", extensions: ["*"] }] });
+    f.raw.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await pick(FROM_APP)).toEqual([]);
+    expect(approve).toHaveBeenCalledTimes(1); // a cancelled dialog approves nothing
     await expect(pick(FROM_ELSEWHERE)).rejects.toThrow(/untrusted/);
   });
 
