@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { strToU8 } from "fflate";
+import { strToU8, zipSync } from "fflate";
 import { decodeText, detectFormat, IngestError, readDocument, SUPPORTED_EXTENSIONS } from "../src";
+import { openZip } from "../src/xml";
 import { bytes, docx, epub, odp, odt, pdf, pptx } from "./fixtures";
 
 const read = (name: string, data: Uint8Array) => readDocument(name, data);
@@ -157,4 +158,26 @@ describe("format detection and errors", () => {
       await expect(read(name, data)).rejects.toBeInstanceOf(IngestError);
     }
   });
+});
+
+describe("zip limits", () => {
+  const zipOf = (files: Record<string, Uint8Array>) => zipSync(files);
+  const small = { maxEntries: 3, maxFileBytes: 5_000, maxTotalBytes: 8_000 };
+
+  it("refuses an archive that would unpack to too much, before unpacking it", () => {
+    const bomb = zipOf({ "big.xml": new Uint8Array(6_000) }); // tiny when compressed, 6000 bytes when unpacked
+    expect(bomb.length).toBeLessThan(200);
+    expect(() => openZip(bomb, small)).toThrow(/far more data than a document should hold/);
+    expect(() => openZip(zipOf({ a: new Uint8Array(4_000), b: new Uint8Array(4_000), c: new Uint8Array(4_000) }), small)).toThrow(/far more data/);
+    expect(() => openZip(zipOf({ a: bytes("1"), b: bytes("2"), c: bytes("3"), d: bytes("4") }), small)).toThrow(/far more data/);
+  });
+
+  it("opens archives within the limits, and reports damaged ones as before", () => {
+    expect(Object.keys(openZip(zipOf({ a: bytes("1"), b: bytes("2") }), small))).toEqual(["a", "b"]);
+    expect(() => openZip(bytes("not a zip"))).toThrow(/damaged/);
+  });
+
+  it("is applied to real document readers", async () => {
+    await expect(readDocument("x.docx", zipOf({ "word/document.xml": new Uint8Array(600 * 1024 * 1024) }))).rejects.toThrow(/far more data|damaged/);
+  }, 60_000);
 });

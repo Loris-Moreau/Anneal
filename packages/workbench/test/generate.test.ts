@@ -59,6 +59,16 @@ describe("Generator.plan", () => {
     expect(fetchPage).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps at most a handful of pages in memory, dropping the oldest", async () => {
+    const { gen, fetchPage } = await setup();
+    for (let i = 0; i < 9; i++) await gen.plan({ title: `Page ${i}`, llm: false });
+    expect(fetchPage).toHaveBeenCalledTimes(9);
+    await gen.plan({ title: "Page 8", llm: false }); // recent: still cached
+    expect(fetchPage).toHaveBeenCalledTimes(9);
+    await gen.plan({ title: "Page 0", llm: false }); // the oldest was dropped
+    expect(fetchPage).toHaveBeenCalledTimes(10);
+  });
+
   it("refetches after the cache lifetime", async () => {
     let t = 0;
     const { ctx, fetchPage } = await setup();

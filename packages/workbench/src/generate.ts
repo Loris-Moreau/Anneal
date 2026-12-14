@@ -45,6 +45,9 @@ const DOC_DEFAULT_MAX_CONCEPTS = 40;
 /** Maps the license choice to deck metadata: "private" stays on this computer. */
 const licenseFields = (license: string) => (license === "private" ? { license: "all-rights-reserved", localOnly: true } : { license, localOnly: false });
 
+/** Most pages kept for reuse at once. A page and its card candidates can be large, so the oldest is dropped beyond this. */
+const MAX_CACHED_PAGES = 8;
+
 /** How long a fetched page is reused for planning and generating. */
 const PAGE_TTL_MS = 10 * 60 * 1000;
 
@@ -71,6 +74,7 @@ export class Generator {
     const built = buildDeck(page, { includeHistory: !!o.includeHistory, includeProofs: !!o.includeProofs });
     const value = { page, built };
     this.cache.set(key, { at: now, value });
+    while (this.cache.size > MAX_CACHED_PAGES) this.cache.delete(this.cache.keys().next().value!); // oldest first
     return value;
   }
 

@@ -26,6 +26,8 @@ export interface AppConfig {
   rendererIndex: string;
   /** URL of the Vite dev server; when set, the window loads it instead of the built files. */
   devUrl?: string;
+  /** Path of the window icon (a PNG). Omitted when there is none; the packaged app's icon comes from the build. */
+  iconPath?: string;
   /** Process environment: ANNEAL_LLM_* variables act as fallbacks for the settings. */
   env: Record<string, string | undefined>;
 }
@@ -125,6 +127,14 @@ export async function startApp(electron: ElectronLike, cfg: AppConfig): Promise<
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send(IPC.event, event);
   });
 
+  // The app needs no camera, microphone, location, notifications or the like: refuse every permission request.
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Embedded web views are never used: refuse to attach one, whatever the page asks.
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-attach-webview", (e) => e.preventDefault());
+  });
+
   // In production, forbid everything the app does not need. (Skipped in dev: Vite's hot reload needs more.)
   if (!cfg.devUrl) {
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -134,7 +144,7 @@ export async function startApp(electron: ElectronLike, cfg: AppConfig): Promise<
 
   const createWindow = () => {
     const win = new BrowserWindow({
-      width: 1280, height: 820, minWidth: 900, minHeight: 600, title: "Anneal Workbench",
+      width: 1280, height: 820, minWidth: 900, minHeight: 600, title: "Anneal Workbench", ...(cfg.iconPath ? { icon: cfg.iconPath } : {}),
       webPreferences: { preload: cfg.preloadPath, contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

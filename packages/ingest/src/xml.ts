@@ -8,11 +8,36 @@ import { IngestError } from "./types";
 /** Files of a zip archive by path. */
 export type ZipFiles = Record<string, Uint8Array>;
 
-/** Opens a zip archive. @throws IngestError if the bytes are not a zip (a damaged or password-protected file) */
-export function openZip(bytes: Uint8Array): ZipFiles {
+/** Limits on what a zip may unpack to, so a tiny hostile file cannot fill memory ("zip bomb"). */
+export interface ZipLimits {
+  maxEntries: number;
+  /** Largest single member, uncompressed. */
+  maxFileBytes: number;
+  /** All members together, uncompressed. */
+  maxTotalBytes: number;
+}
+
+/** Generous for real documents (a 100 MB deck of slides unpacks to a few hundred MB), far below what would hurt. */
+export const DEFAULT_ZIP_LIMITS: ZipLimits = { maxEntries: 10_000, maxFileBytes: 200 * 1024 * 1024, maxTotalBytes: 500 * 1024 * 1024 };
+
+/**
+ * Opens a zip archive. The declared sizes of the members are checked before anything is unpacked.
+ * @throws IngestError if the bytes are not a zip (damaged or password-protected) or the archive would unpack to too much
+ */
+export function openZip(bytes: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS): ZipFiles {
+  let entries = 0;
+  let total = 0;
   try {
-    return unzipSync(bytes);
-  } catch {
+    return unzipSync(bytes, {
+      filter(file) {
+        entries++;
+        total += file.originalSize;
+        if (entries > limits.maxEntries || file.originalSize > limits.maxFileBytes || total > limits.maxTotalBytes) throw new IngestError("the file unpacks to far more data than a document should hold");
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e instanceof IngestError) throw e;
     throw new IngestError("the file is damaged, encrypted, or not the format its name says");
   }
 }

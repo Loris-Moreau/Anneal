@@ -36,15 +36,16 @@ async function fakeElectron(options: { lock?: boolean } = {}) {
     on: vi.fn((event: string, cb: () => void) => void appEvents.set(event, cb)),
   };
   const webRequest = { onHeadersReceived: vi.fn() };
+  const permissions = { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() };
   const electron = {
     app, BrowserWindow: FakeWindow,
     ipcMain: { handle: vi.fn((channel: string, fn: Handler) => void handlers.set(channel, fn)) },
     dialog: { showOpenDialog: vi.fn(async (_options?: unknown) => ({ canceled: false, filePaths: ["/chosen/folder"] })) },
     shell: { openExternal: vi.fn(async () => {}) },
-    session: { defaultSession: { webRequest } },
+    session: { defaultSession: { webRequest, ...permissions } },
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
   };
-  return { electron: electron as unknown as ElectronLike, raw: electron, handlers, appEvents, windows, webRequest, userData };
+  return { electron: electron as unknown as ElectronLike, raw: electron, handlers, appEvents, windows, webRequest, permissions, userData };
 }
 
 /** Real absolute path of the platform (a drive letter on Windows) and the matching file: URL, as Electron reports them. */
@@ -197,6 +198,33 @@ describe("startApp", () => {
     for (const bad of ["http://en.wikipedia.org/x", "https://example.org", "file:///c:/x", "javascript:alert(1)", 42]) await expect(open(FROM_APP, bad)).rejects.toThrow(/only https/);
     await expect(open(FROM_ELSEWHERE, "https://en.wikipedia.org/")).rejects.toThrow(/untrusted/);
     expect(f.raw.shell.openExternal).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses every permission request and every embedded web view", async () => {
+    const f = await fakeElectron();
+    await startApp(f.electron, cfg());
+    const request = f.permissions.setPermissionRequestHandler.mock.calls[0]![0] as (w: unknown, p: string, cb: (ok: boolean) => void) => void;
+    for (const permission of ["media", "geolocation", "notifications", "clipboard-read"]) {
+      const cb = vi.fn();
+      request({}, permission, cb);
+      expect(cb).toHaveBeenCalledWith(false);
+    }
+    expect((f.permissions.setPermissionCheckHandler.mock.calls[0]![0] as () => boolean)()).toBe(false);
+    const contents = { on: vi.fn() };
+    (f.appEvents.get("web-contents-created") as unknown as (e: unknown, c: typeof contents) => void)({}, contents);
+    const attach = contents.on.mock.calls.find((c) => c[0] === "will-attach-webview")![1] as (e: { preventDefault(): void }) => void;
+    const e = { preventDefault: vi.fn() };
+    attach(e);
+    expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it("uses the icon file when the project has one, and none otherwise", async () => {
+    const withIcon = await fakeElectron();
+    await startApp(withIcon.electron, cfg({ iconPath: abs("/app/build/icon.png") }));
+    expect((withIcon.windows[0]!.options as { icon?: string }).icon).toBe(abs("/app/build/icon.png"));
+    const without = await fakeElectron();
+    await startApp(without.electron, cfg());
+    expect(without.windows[0]!.options).not.toHaveProperty("icon");
   });
 
   it("quits at once if another instance is already running", async () => {
