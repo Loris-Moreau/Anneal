@@ -9,14 +9,16 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { llmConfigFromEnv, providerById, type LlmConfig } from "@anneal/llm";
 import { repoHasDecksFolder } from "./library";
+import { isObsidianVault } from "./obsidian";
 import type { SettingsPatch, SettingsView } from "./shared";
 
 /** The settings stored in the JSON file (everything except the API key). */
-export type StoredSettings = Omit<SettingsView, "decksRepoValid" | "hasApiKey" | "keySource" | "secretStorageAvailable">;
+export type StoredSettings = Omit<SettingsView, "decksRepoValid" | "obsidianVaultValid" | "hasApiKey" | "keySource" | "secretStorageAvailable">;
 
 /** Defaults for a first run. An empty LLM field means "use the environment variable or the built-in default". */
 export const DEFAULT_SETTINGS: StoredSettings = {
   decksRepo: null,
+  obsidianVault: null,
   userAgent: "",
   maxConcepts: 6,
   cardsPerConcept: 3,
@@ -58,6 +60,7 @@ export function applyPatch(base: StoredSettings, patch: SettingsPatch): StoredSe
     return v;
   };
   if (patch.decksRepo !== undefined) next.decksRepo = patch.decksRepo?.trim() || null; // blank text means "unset"
+  if (patch.obsidianVault !== undefined) next.obsidianVault = patch.obsidianVault?.trim() || null;
   if (patch.userAgent !== undefined) next.userAgent = patch.userAgent.trim();
   if (patch.maxConcepts !== undefined) next.maxConcepts = int("max concepts", patch.maxConcepts, 1, 50);
   if (patch.cardsPerConcept !== undefined) next.cardsPerConcept = int("cards per concept", patch.cardsPerConcept, 1, 8);
@@ -128,6 +131,7 @@ export class SettingsService {
     return {
       ...s,
       decksRepoValid: await repoHasDecksFolder(s.decksRepo),
+      obsidianVaultValid: await isObsidianVault(s.obsidianVault),
       hasApiKey: !!stored || fromEnv,
       keySource: stored ? "stored" : fromEnv ? "env" : "none",
       secretStorageAvailable: this.secrets.available(),

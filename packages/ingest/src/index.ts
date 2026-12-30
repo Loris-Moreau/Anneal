@@ -5,4 +5,5 @@
 export * from "./types";
 export * from "./read";
 export * from "./text";
+export * from "./obsidian";
 export * from "./build";

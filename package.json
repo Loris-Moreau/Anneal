@@ -1,6 +1,7 @@
 {
   "name": "anneal",
   "private": true,
+  "packageManager": "pnpm@12.23.0",
   "type": "module",
   "scripts": {
     "test": "pnpm -r test",

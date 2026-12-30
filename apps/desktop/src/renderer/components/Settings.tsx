@@ -30,6 +30,7 @@ export function Settings({ api, bridge, onSaved }: Props) {
 function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: SettingsView }) {
   const [view, setView] = useState(initial);
   const [decksRepo, setDecksRepo] = useState(initial.decksRepo ?? "");
+  const [vault, setVault] = useState(initial.obsidianVault ?? "");
   const [userAgent, setUserAgent] = useState(initial.userAgent);
   const [maxConcepts, setMaxConcepts] = useState(String(initial.maxConcepts));
   const [cardsPerConcept, setCardsPerConcept] = useState(String(initial.cardsPerConcept));
@@ -67,6 +68,7 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
   const submit = () =>
     save({
       decksRepo: decksRepo.trim() || null,
+      obsidianVault: vault.trim() || null,
       userAgent,
       maxConcepts: Number(maxConcepts),
       cardsPerConcept: Number(cardsPerConcept),
@@ -102,6 +104,24 @@ function SettingsForm({ initial, api, bridge, onSaved }: Props & { initial: Sett
           </button>
           {view.decksRepo && (view.decksRepoValid ? <Badge tone="good">has a decks/ folder</Badge> : <Badge tone="bad">no decks/ folder here</Badge>)}
         </div>
+
+        <h3>Obsidian</h3>
+        <label>
+          Obsidian vault folder (to export decks as notes, and to build decks from your notes)
+          <input value={vault} onChange={(e) => setVault(e.target.value)} placeholder="C:\path\to\My Vault" />
+        </label>
+        <div className="actions">
+          <button
+            onClick={async () => {
+              const p = await bridge.pickFolder();
+              if (p) setVault(p);
+            }}
+          >
+            Choose vault…
+          </button>
+          {view.obsidianVault && (view.obsidianVaultValid ? <Badge tone="good">is an Obsidian vault</Badge> : <Badge tone="bad">no .obsidian folder here</Badge>)}
+        </div>
+        <p className="small muted">Exports go to an <code>Anneal</code> folder inside the vault. Notes there carry <code>anneal: true</code>; your own notes are never overwritten or deleted.</p>
 
         <h3>Wikipedia</h3>
         <label>

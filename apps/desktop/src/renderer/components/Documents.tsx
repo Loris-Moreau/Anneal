@@ -22,6 +22,12 @@ interface Props {
   onOpenSettings: () => void;
 }
 
+/** Most notes drawn in the picker at once; the filter narrows a large vault. */
+const MAX_SHOWN = 300;
+
+/** The notes that match the filter (case-insensitive, on the path), at most MAX_SHOWN. */
+const shownNotes = (notes: readonly DocumentFile[], filter: string): DocumentFile[] => notes.filter((n) => n.name.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, MAX_SHOWN);
+
 /** The "From documents" page. */
 export function Documents({ api, bridge, onOpenDraft, onOpenSettings }: Props) {
   const [files, setFiles] = useState<DocumentFile[]>([]);
@@ -36,6 +42,9 @@ export function Documents({ api, bridge, onOpenDraft, onOpenSettings }: Props) {
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { job, running, start, cancel } = useJob(api, bridge);
+  const [vaultNotes, setVaultNotes] = useState<DocumentFile[] | null>(null);
+  const [filter, setFilter] = useState("");
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
 
   const options = (): DocumentOptions => ({
     files: files.map((f) => f.path), title: title.trim(), license, llm,
@@ -58,6 +67,27 @@ export function Documents({ api, bridge, onOpenDraft, onOpenSettings }: Props) {
     }
   }
 
+  /** Lists the notes of the Obsidian vault set in Settings, for picking. */
+  async function openVault() {
+    setError(null);
+    try {
+      setVaultNotes(await api.listVaultNotes());
+      setChosen(new Set());
+      setFilter("");
+    } catch (e) {
+      setError(messageOf(e));
+    }
+  }
+
+  /** Adds the chosen notes to the document list. */
+  function addChosen() {
+    const picked = (vaultNotes ?? []).filter((n) => chosen.has(n.path));
+    setFiles((cur) => [...cur, ...picked.filter((p) => !cur.some((c) => c.path === p.path))]);
+    setTitle((t) => t || "Notes from my vault");
+    setPreview(null);
+    setVaultNotes(null);
+  }
+
   async function makePreview() {
     setPreviewing(true);
     setPreview(null);
@@ -78,8 +108,34 @@ export function Documents({ api, bridge, onOpenDraft, onOpenSettings }: Props) {
       <div className="form">
         <div className="actions">
           <button onClick={add}>Add documents…</button>
+          <button onClick={openVault}>Add Obsidian notes…</button>
           <span className="muted small">PDF, Word (.docx), OpenDocument (.odt, .odp), PowerPoint (.pptx), EPUB, HTML, RTF, Markdown, text. Several files make one deck.</span>
         </div>
+        {vaultNotes && (
+          <section className="vaultpicker" aria-label="Obsidian notes">
+            <div className="actions">
+              <input aria-label="Filter notes" placeholder={`Filter ${vaultNotes.length} notes`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+              <button onClick={() => setChosen(new Set([...chosen, ...shownNotes(vaultNotes, filter).map((n) => n.path)]))}>Select shown</button>
+              <button disabled={chosen.size === 0} onClick={addChosen}>
+                Add selected ({chosen.size})
+              </button>
+              <button className="link" onClick={() => setVaultNotes(null)}>
+                Close
+              </button>
+            </div>
+            <ul className="filelist" aria-label="Vault notes">
+              {shownNotes(vaultNotes, filter).map((n) => (
+                <li key={n.path}>
+                  <label>
+                    <input type="checkbox" checked={chosen.has(n.path)} onChange={(e) => setChosen((c) => (e.target.checked ? new Set(c).add(n.path) : new Set([...c].filter((x) => x !== n.path))))} /> {n.name}{" "}
+                    <span className="muted small">{formatBytes(n.bytes)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            {vaultNotes.length === 0 && <p className="muted">No Markdown notes found in the vault.</p>}
+          </section>
+        )}
         {files.length > 0 && (
           <ul className="filelist" aria-label="Documents">
             {files.map((f) => (

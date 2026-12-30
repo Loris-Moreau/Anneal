@@ -14,12 +14,14 @@ import type { KeyPointScorer } from "@anneal/core";
 import { cardIssuesOf, DraftStore, type Draft } from "./drafts";
 import { Generator, type GeneratorEvent } from "./generate";
 import { gitStatus, nodeGit, type GitRunner } from "./git";
+import { buildKnowledgeGraph, type GraphSource } from "./graph";
+import { exportDeckToVault, listVaultNotes } from "./obsidian";
 import { listPublished, loadPublished, repoHasDecksFolder, validateAll } from "./library";
 import { previewPublish, publishDraft } from "./publish";
 import { CalibrationService, LabelStore } from "./labeling";
 import { ScoreStore, ScoringService } from "./scoring";
 import type { SettingsService } from "./settings";
-import type { DraftView, GitStatus, JobEvent, LlmTestResult, WorkbenchApi } from "./shared";
+import { defaultReview, type DraftView, type GitStatus, type JobEvent, type LlmTestResult, type WorkbenchApi } from "./shared";
 import { searchTitles } from "./wikipedia";
 
 /** What the service needs from its environment. Everything optional is replaced in tests. */
@@ -151,6 +153,40 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
     async listDecks() {
       return listPublished(await requireRepo());
+    },
+    async exportToObsidian(deckId, source) {
+      const vault = (await deps.settings.view()).obsidianVault;
+      if (!vault) throw new Error("Choose your Obsidian vault folder in Settings first.");
+      if (source === "published") return exportDeckToVault(vault, (await loadPublished(await requireRepo(), deckId)).deck);
+      const d = await drafts.require(deckId);
+      // Only cards you approved leave the app: pending and rejected ones stay behind.
+      const cards = d.deck.cards.filter((c) => (d.review[c.id] ?? defaultReview(c)).status === "approved");
+      return exportDeckToVault(vault, { ...d.deck, cards });
+    },
+    async listVaultNotes() {
+      const vault = (await deps.settings.view()).obsidianVault;
+      if (!vault) throw new Error("Choose your Obsidian vault folder in Settings first.");
+      const notes = await listVaultNotes(vault);
+      for (const n of notes) approved.add(n.path); // notes from the configured vault may be read for building a deck
+      return notes;
+    },
+    async loadKnowledgeGraph({ drafts: withDrafts }) {
+      const repo = await requireRepo();
+      const sources: GraphSource[] = [];
+      const skipped: string[] = [];
+      for (const row of await listPublished(repo)) {
+        if (row.health === "unreadable") {
+          skipped.push(`${row.id}: unreadable`);
+          continue;
+        }
+        try {
+          sources.push({ id: row.id, title: row.title, draft: false, deck: (await loadPublished(repo, row.id)).deck });
+        } catch (e) {
+          skipped.push(`${row.id}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (withDrafts) for (const d of await drafts.list()) sources.push({ id: d.id, title: d.title, draft: true, deck: (await drafts.require(d.id)).deck });
+      return buildKnowledgeGraph(sources, skipped);
     },
     async loadDeck(id) {
       return loadPublished(await requireRepo(), id);

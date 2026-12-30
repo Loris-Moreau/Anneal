@@ -4,6 +4,7 @@ import { sourceUrl } from "../format";
 import { useAsync } from "../hooks";
 import { Badge, ErrorBanner, Loading } from "../ui";
 import { DeckBody } from "./DeckBody";
+import { ObsidianExport } from "./ObsidianExport";
 
 /** Props of the deck viewer: the API, the deck id, and navigation. */
 interface Props {
@@ -33,6 +34,7 @@ export function DeckViewer({ api, id, onBack, openExternal, onScoresChanged }: P
             <Badge>{view.data.deck.meta.license}</Badge>
             {view.data.deck.meta.generation && <Badge tone="info">model: {view.data.deck.meta.generation.model}</Badge>}
             {sourceUrl(view.data.deck) && <button onClick={() => openExternal(sourceUrl(view.data!.deck)!)}>Open Wikipedia page</button>}
+            <ObsidianExport api={api} deckId={id} source="published" />
           </header>
           <DeckBody deck={view.data.deck} issues={view.data.issues} openExternal={openExternal} hideAnswers practice={{ api, onScoresChanged }} />
         </>

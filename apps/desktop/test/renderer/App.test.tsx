@@ -31,7 +31,7 @@ function setup(over: Parameters<typeof fakeApi>[0] = {}) {
     publishDraft: async () => ({ writtenTo: "E:\\Anneal-Decks\\decks\\wiki-test", sha256: "a".repeat(64), preview: { blockers: [], issues: [], finalCardCount: 3, excludedCards: 0, prunedConcepts: [], diff: null } }),
     gitStatus: async () => ({ isRepo: true, branch: "main", ahead: 0, behind: 0, changes: [], changedDecks: [], clean: true }),
     validateRepo: async () => ({ decks: 1, withIssues: 0, problems: [] }),
-    getSettings: async () => ({ decksRepo: null, decksRepoValid: false, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }),
+    getSettings: async () => ({ decksRepo: null, decksRepoValid: false, obsidianVault: null, obsidianVaultValid: false, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }),
     searchWikipedia: async () => [],
     ...over,
   });
@@ -60,6 +60,13 @@ describe("App navigation", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     await user.click(nav("Library"));
     expect(await screen.findByText("wiki-test")).toBeTruthy();
+  });
+
+  it("has a Graph page that shows the concepts of all decks", async () => {
+    const { user } = setup({ loadKnowledgeGraph: async () => ({ nodes: [{ id: "a", label: "A", decks: ["bio"], ghost: false, cards: 1 }], edges: [], decks: [{ id: "bio", title: "Biology", concepts: 1, cards: 1, draft: false }], skipped: [] }) });
+    await user.click(nav("Graph"));
+    expect(await screen.findByRole("group", { name: "Network graph" })).toBeTruthy();
+    expect(nav("Graph").getAttribute("aria-current")).toBe("page");
   });
 
   it("has a Documents page for building decks from files", async () => {
@@ -140,7 +147,7 @@ describe("App workflows", () => {
   });
 
   it("reloads status after settings are saved", async () => {
-    const { api, user } = setup({ saveSettings: async () => ({ decksRepo: "E:\\x", decksRepoValid: true, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }) });
+    const { api, user } = setup({ saveSettings: async () => ({ decksRepo: "E:\\x", decksRepoValid: true, obsidianVault: null, obsidianVaultValid: false, userAgent: "", maxConcepts: 6, cardsPerConcept: 3, llm: { provider: "gemini", baseUrl: "", model: "", rpm: 5, jsonMode: "schema", reasoningEffort: "", temperature: null }, scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 }, hasApiKey: false, keySource: "none", secretStorageAvailable: true }) });
     await user.click(nav("Settings"));
     await screen.findByRole("heading", { name: "Settings" });
     const before = api.gitStatus.mock.calls.length;

@@ -7,13 +7,14 @@ import { Calibration } from "./components/Calibration";
 import { Documents } from "./components/Documents";
 import { Drafts } from "./components/Drafts";
 import { Generate } from "./components/Generate";
+import { KnowledgeGraphPage } from "./components/KnowledgeGraphPage";
 import { Library } from "./components/Library";
 import { ReviewScreen } from "./components/ReviewScreen";
 import { Settings } from "./components/Settings";
 import { StatusBar } from "./components/StatusBar";
 
 /** What the main area shows. Deck and draft views carry the id they open. */
-type View = { kind: "library" } | { kind: "deck"; id: string } | { kind: "generate" } | { kind: "documents" } | { kind: "calibration" } | { kind: "drafts" } | { kind: "draft"; id: string } | { kind: "settings" };
+type View = { kind: "library" } | { kind: "deck"; id: string } | { kind: "graph" } | { kind: "generate" } | { kind: "documents" } | { kind: "calibration" } | { kind: "drafts" } | { kind: "draft"; id: string } | { kind: "settings" };
 
 /** Props of the application shell: the API, the bridge functions it needs, and a test hook for the search delay. */
 interface Props {
@@ -26,6 +27,7 @@ interface Props {
 /** Navigation entries: which view they open, and which views count as "inside" them. */
 const NAV: { label: string; open: View; owns: View["kind"][] }[] = [
   { label: "Library", open: { kind: "library" }, owns: ["library", "deck"] },
+  { label: "Graph", open: { kind: "graph" }, owns: ["graph"] },
   { label: "Generate", open: { kind: "generate" }, owns: ["generate"] },
   { label: "Documents", open: { kind: "documents" }, owns: ["documents"] },
   { label: "Calibration", open: { kind: "calibration" }, owns: ["calibration"] },
@@ -53,6 +55,7 @@ export function App({ api, bridge, searchDelay }: Props) {
       <main>
         {view.kind === "library" && <Library api={api} refreshKey={refreshKey} onOpen={(id) => setView({ kind: "deck", id })} onOpenSettings={() => setView({ kind: "settings" })} />}
         {view.kind === "deck" && <DeckViewer api={api} id={view.id} onBack={() => setView({ kind: "library" })} openExternal={openExternal} onScoresChanged={refresh} />}
+        {view.kind === "graph" && <KnowledgeGraphPage api={api} onOpenDeck={(id) => setView({ kind: "deck", id })} />}
         {view.kind === "generate" && (
           <Generate api={api} bridge={bridge} onOpenDraft={(id) => setView({ kind: "draft", id })} onOpenSettings={() => setView({ kind: "settings" })} {...(searchDelay !== undefined ? { searchDelay } : {})} />
         )}

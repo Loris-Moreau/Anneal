@@ -6,6 +6,7 @@ import { messageOf } from "../hooks";
 import { Badge, ErrorBanner, Loading } from "../ui";
 import { DeckBody } from "./DeckBody";
 import { EditDialog } from "./EditDialog";
+import { ObsidianExport } from "./ObsidianExport";
 import { PublishPanel } from "./PublishPanel";
 
 /** Props of the review screen: the API, the draft id, navigation, and the published callback. */
@@ -73,6 +74,7 @@ export function ReviewScreen({ api, id, onBack, onPublished, openExternal }: Pro
         <Badge tone="bad">{s.review.rejected} rejected</Badge>
         {s.llmPending > 0 && <Badge tone="warn">{s.llmPending} model card(s) need a decision</Badge>}
         <button onClick={() => setShowPublish((v) => !v)}>{showPublish ? "Hide publish" : "Publish…"}</button>
+        <ObsidianExport api={api} deckId={id} source="draft" />
       </header>
       {error && <ErrorBanner message={error} />}
       {showPublish && <PublishPanel api={api} id={id} version={`${s.updatedAt}|${s.cardCount}|${s.review.approved}|${s.review.pending}|${s.review.rejected}`} onPublished={onPublished} />}

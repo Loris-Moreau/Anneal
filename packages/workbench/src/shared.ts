@@ -267,6 +267,10 @@ export interface SettingsView {
   decksRepo: string | null;
   /** True when decksRepo exists and contains a decks/ folder. */
   decksRepoValid: boolean;
+  /** Your Obsidian vault folder, or null. Used to export decks to Obsidian and to import notes. */
+  obsidianVault: string | null;
+  /** True when obsidianVault has an .obsidian folder. */
+  obsidianVaultValid: boolean;
   userAgent: string;
   maxConcepts: number;
   cardsPerConcept: number;
@@ -298,6 +302,7 @@ export interface SettingsView {
 /** A partial update of the settings. `apiKey: null` removes the stored key. */
 export interface SettingsPatch {
   decksRepo?: string | null;
+  obsidianVault?: string | null;
   userAgent?: string;
   maxConcepts?: number;
   cardsPerConcept?: number;
@@ -429,6 +434,46 @@ export interface CalibrationConstraints {
   minCoverage: number;
 }
 
+/** What an export to Obsidian did. */
+export interface ObsidianExport {
+  folder: string;
+  notes: number;
+  created: number;
+  updated: number;
+  removed: number;
+  skipped: { name: string; reason: string }[];
+}
+
+/* ------------------------------------------------------------------ knowledge graph - */
+
+/** A concept in the network of all decks. */
+export interface KnowledgeNode {
+  /** The concept id. The same id in several decks is one node. */
+  id: string;
+  label: string;
+  /** Ids of the decks that define this concept. Empty for a ghost. */
+  decks: string[];
+  /** Mentioned as a prerequisite but defined in no deck. */
+  ghost: boolean;
+  /** Cards attached to this concept across decks. */
+  cards: number;
+}
+
+/** A readable name for a concept that no deck defines, from its id: "wiki:Kinetic_energy#Units" becomes "Kinetic energy: Units". */
+export function ghostLabel(id: string): string {
+  return id.replace(/^[a-z]+:/, "").replace(/_/g, " ").replace(/#/g, ": ");
+}
+
+/** The concepts of all decks and how they depend on each other. */
+export interface KnowledgeGraph {
+  nodes: KnowledgeNode[];
+  /** From the required concept to the concept that needs it. */
+  edges: { source: string; target: string }[];
+  decks: { id: string; title: string; concepts: number; cards: number; draft: boolean }[];
+  /** Decks that could not be read, with the reason. */
+  skipped: string[];
+}
+
 /* ------------------------------------------------------------------ the API --------- */
 
 /**
@@ -464,6 +509,14 @@ export interface WorkbenchApi {
   gitStatus(): Promise<GitStatus>;
   validateRepo(): Promise<RepoValidation>;
 
+  /** Writes a deck (published, or the approved cards of a draft) into the Obsidian vault set in Settings. */
+  exportToObsidian(deckId: string, source: "published" | "draft"): Promise<ObsidianExport>;
+  /** Lists the Markdown notes of the Obsidian vault set in Settings, and makes them readable for building a deck. */
+  listVaultNotes(): Promise<DocumentFile[]>;
+
+  /** The concept network of every published deck (and, optionally, of drafts). */
+  loadKnowledgeGraph(options: { drafts: boolean }): Promise<KnowledgeGraph>;
+
   /** Scores a typed answer to a card of a published deck, and records the attempt unless the learner must self-rate. */
   checkAnswer(deckId: string, cardId: string, answer: string): Promise<AnswerResult>;
   /** Records the learner's own rating. With `attemptId` it replaces that attempt's rating (a disagreement with the scorer). */
@@ -489,7 +542,7 @@ export interface WorkbenchApi {
 
 /** Names of every method of WorkbenchApi. The IPC layer accepts only these names. */
 export const API_METHODS = [
-  "getSettings", "saveSettings", "testLlm", "listDecks", "loadDeck", "searchWikipedia", "previewDocuments", "startDocumentGeneration", "planGeneration", "startGeneration",
+  "getSettings", "saveSettings", "testLlm", "listDecks", "loadKnowledgeGraph", "exportToObsidian", "listVaultNotes", "loadDeck", "searchWikipedia", "previewDocuments", "startDocumentGeneration", "planGeneration", "startGeneration",
   "cancelJob", "listDrafts", "loadDraft", "deleteDraft", "setReview", "editCard", "previewPublish", "publishDraft", "gitStatus", "validateRepo",
   "checkAnswer", "rateAnswer", "getScores", "listScores", "resetScores",
   "listLabelCandidates", "saveLabel", "listLabels", "deleteLabel", "exportLabels", "runCalibration", "applyCalibration",

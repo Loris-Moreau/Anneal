@@ -1,6 +1,7 @@
 /**
  * read.ts: the entry point: file name and bytes in, a SourceDocument out.
  */
+import { cleanObsidian } from "./obsidian";
 import { htmlToBlocks, rtfToText } from "./readers-html";
 import { readDocx, readEpub, readOdp, readOdt, readPptx } from "./readers-office";
 import { readPdf } from "./readers-pdf";
@@ -104,7 +105,12 @@ export async function readDocument(name: string, bytes: Uint8Array): Promise<Sou
       case "epub": ({ blocks, title } = readEpub(openZip(bytes))); break;
       case "html": ({ blocks, title } = htmlToBlocks(decodeText(bytes))); break;
       case "rtf": blocks = textToBlocks(rtfToText(decodeText(bytes))); break;
-      case "md": blocks = textToBlocks(decodeText(bytes), { markdown: true }); break;
+      case "md": {
+        const note = cleanObsidian(decodeText(bytes));
+        blocks = textToBlocks(note.text, { markdown: true });
+        title = note.title ?? "";
+        break;
+      }
       case "txt": {
         if (bytes.subarray(0, 4096).includes(0) && !(bytes[0] === 0xff || bytes[0] === 0xfe)) throw new IngestError(`${name} looks like a binary file, not text`);
         blocks = textToBlocks(decodeText(bytes));

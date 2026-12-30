@@ -7,7 +7,7 @@ import { Settings } from "../../src/renderer/components/Settings";
 import { fakeApi } from "./helpers";
 
 const view = (over: Partial<SettingsView> = {}): SettingsView => ({
-  decksRepo: "E:\\Github\\Anneal-Decks", decksRepoValid: true, userAgent: "Anneal/0.1", maxConcepts: 6, cardsPerConcept: 3,
+  decksRepo: "E:\\Github\\Anneal-Decks", decksRepoValid: true, obsidianVault: null, obsidianVaultValid: false, userAgent: "Anneal/0.1", maxConcepts: 6, cardsPerConcept: 3,
   llm: { provider: "gemini", baseUrl: "", model: "gemini-3.5-flash-lite", rpm: 5, jsonMode: "schema", reasoningEffort: "low", temperature: null },
   scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 },
   hasApiKey: true, keySource: "stored", secretStorageAvailable: true, ...over,
@@ -52,7 +52,7 @@ describe("Settings", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(saveSettings).toHaveBeenCalledTimes(1);
     expect(saveSettings.mock.calls[0]![0]).toEqual({
-      decksRepo: "E:\\Github\\Anneal-Decks", userAgent: "Anneal/0.1", maxConcepts: 9, cardsPerConcept: 3,
+      decksRepo: "E:\\Github\\Anneal-Decks", obsidianVault: null, userAgent: "Anneal/0.1", maxConcepts: 9, cardsPerConcept: 3,
       llm: { provider: "gemini", baseUrl: "", model: "other-model", rpm: 5, jsonMode: "object", reasoningEffort: "low", temperature: 0.2 },
       scoring: { localModels: false, llmJudge: true, lexical: false, confirmOnly: true, missedThreshold: 0.3, coveredThreshold: 0.5, contradictionThreshold: 0.7 },
     });
@@ -80,6 +80,25 @@ describe("Settings", () => {
     await user.type(screen.getByLabelText(/Covered threshold/), "0.65");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(saveSettings.mock.calls[0]![0]).toMatchObject({ scoring: { localModels: true, llmJudge: false, lexical: false, confirmOnly: true, coveredThreshold: 0.65, contradictionThreshold: 0.7 } });
+  });
+
+  it("sets the Obsidian vault by typing or choosing a folder, and shows whether it is a vault", async () => {
+    const ctx = setup({}, view({ obsidianVault: "D:\\Vault", obsidianVaultValid: true }));
+    const field = (await screen.findByLabelText(/Obsidian vault folder/)) as HTMLInputElement;
+    expect(field.value).toBe("D:\\Vault");
+    expect(screen.getByText("is an Obsidian vault")).toBeTruthy();
+    await ctx.user.click(screen.getByRole("button", { name: "Choose vault…" }));
+    await vi.waitFor(() => expect(field.value).toBe("D:\\Picked"));
+    await ctx.user.click(screen.getByRole("button", { name: "Save" }));
+    expect(ctx.saveSettings.mock.calls[0]![0]).toMatchObject({ obsidianVault: "D:\\Picked" });
+    await ctx.user.clear(field);
+    await ctx.user.click(screen.getByRole("button", { name: "Save" }));
+    expect(ctx.saveSettings.mock.calls[1]![0]).toMatchObject({ obsidianVault: null });
+  });
+
+  it("warns when the chosen folder is not a vault", async () => {
+    setup({}, view({ obsidianVault: "D:\\Nope", obsidianVaultValid: false }));
+    expect(await screen.findByText("no .obsidian folder here")).toBeTruthy();
   });
 
   it("saves the word-overlap switch, confirm-only and the missed threshold", async () => {

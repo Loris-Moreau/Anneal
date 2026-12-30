@@ -1,6 +1,8 @@
 /** Node-side entry of the workbench package: the services. The UI-safe vocabulary is in "./shared". */
 export * from "./shared";
 export * from "./library";
+export * from "./graph";
+export * from "./obsidian";
 export * from "./drafts";
 export * from "./publish";
 export * from "./wikipedia";
